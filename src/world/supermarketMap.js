@@ -147,10 +147,10 @@ export function buildSupermarketMap(scene) {
   // ---- REAL-TIME PLANAR REFLECTION LAYER ON POLISHED TILE FLOOR ----
   const floorReflector = new Reflector(new THREE.PlaneGeometry(64, 72), {
     clipBias: 0.003,
-    textureWidth: 512,
-    textureHeight: 512,
+    textureWidth: 256,
+    textureHeight: 256,
     color: 0xe2e8f0,
-    multisample: 2,
+    multisample: 0,
     shader: FresnelFloorReflectorShader
   });
   floorReflector.rotation.x = -Math.PI / 2;
@@ -158,6 +158,7 @@ export function buildSupermarketMap(scene) {
   floorReflector.material.transparent = true;
   floorReflector.material.depthWrite = false;
   floorReflector.material.uniforms.uOpacity.value = 0.27;
+  floorReflector.visible = false; // Off by default for 60+ FPS; enabled in High/Settings
   mapGroup.add(floorReflector);
 
   // ---- ANIMATED WATER CAUSTICS IN WET PRODUCE MIST & FROZEN ZONE ----
@@ -238,37 +239,50 @@ export function buildSupermarketMap(scene) {
   });
   const fruitMaps = getFruitSkinMaps();
   const crateColors = [0xff3b4e, 0xffe135, 0xff7a00, 0x6ec72d, 0x8b5cf6, 0xff9b26];
+  const produceInstances = crateColors.map(() => []);
 
-  function buildProduceStand(x, z, w, d, fruitCol) {
+  function buildProduceStand(x, z, w, d, colorIdx) {
     addBox(w, 1.05, d, x, 0.525, z, woodMat);
     addBox(w * 0.92, 0.25, d * 0.92, x, 1.15, z, darkWoodMat, { collide: false });
-    const fruitMat = new THREE.MeshPhysicalMaterial({
-      color: fruitCol,
-      normalMap: fruitMaps.normalMap,
-      roughnessMap: fruitMaps.roughnessMap,
-      roughness: 0.34,
-      clearcoat: 0.55
-    });
     const countX = Math.max(2, Math.floor(w / 0.8));
     const countZ = Math.max(2, Math.floor(d / 0.8));
+    const list = produceInstances[colorIdx];
     for (let ix = 0; ix < countX; ix++) {
       for (let iz = 0; iz < countZ; iz++) {
         const fx = x - w * 0.34 + (ix / Math.max(1, countX - 1)) * w * 0.68;
         const fz = z - d * 0.32 + (iz / Math.max(1, countZ - 1)) * d * 0.64;
-        const orb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), fruitMat);
-        orb.position.set(fx, 1.38 + ((ix + iz) % 2) * 0.08, fz);
-        orb.castShadow = true;
-        mapGroup.add(orb);
+        list.push(new THREE.Vector3(fx, 1.38 + ((ix + iz) % 2) * 0.08, fz));
       }
     }
   }
 
-  buildProduceStand(-6.5, 30.5, 3.6, 2.8, crateColors[0]);
-  buildProduceStand(-6.5, 24.5, 3.6, 2.8, crateColors[1]);
-  buildProduceStand(6.5, 30.5, 3.6, 2.8, crateColors[2]);
-  buildProduceStand(6.5, 24.5, 3.6, 2.8, crateColors[3]);
-  buildProduceStand(-14.5, 27.5, 3.4, 4.4, crateColors[4]);
-  buildProduceStand(14.5, 27.5, 3.4, 4.4, crateColors[5]);
+  buildProduceStand(-6.5, 30.5, 3.6, 2.8, 0);
+  buildProduceStand(-6.5, 24.5, 3.6, 2.8, 1);
+  buildProduceStand(6.5, 30.5, 3.6, 2.8, 2);
+  buildProduceStand(6.5, 24.5, 3.6, 2.8, 3);
+  buildProduceStand(-14.5, 27.5, 3.4, 4.4, 4);
+  buildProduceStand(14.5, 27.5, 3.4, 4.4, 5);
+
+  const produceOrbGeo = new THREE.SphereGeometry(0.22, 12, 10);
+  const dummyObj = new THREE.Object3D();
+  crateColors.forEach((col, cIdx) => {
+    const pts = produceInstances[cIdx];
+    if (!pts.length) return;
+    const fMat = new THREE.MeshStandardMaterial({
+      color: col,
+      normalMap: fruitMaps.normalMap,
+      roughnessMap: fruitMaps.roughnessMap,
+      roughness: 0.3
+    });
+    const inst = new THREE.InstancedMesh(produceOrbGeo, fMat, pts.length);
+    pts.forEach((p, idx) => {
+      dummyObj.position.copy(p);
+      dummyObj.updateMatrix();
+      inst.setMatrixAt(idx, dummyObj.matrix);
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    mapGroup.add(inst);
+  });
 
   const archMat = smoothMat(0x15803d, { roughness: 0.5 });
   addBox(1.4, 5.4, 1.4, -4.6, 2.7, 19.5, archMat);
@@ -304,34 +318,29 @@ export function buildSupermarketMap(scene) {
       })
   );
 
+  const shelfBoxTransforms = productPalette.map(() => []);
+  const shelfCanTransforms = productPalette.map(() => []);
+
   function buildGroceryGondola(x, zCenter, lengthZ) {
     const widthX = 2.4;
     const heightY = 3.5;
     addBox(widthX, heightY, lengthZ, x, heightY / 2, zCenter, shelfFrameMat);
 
     for (const sy of [0.9, 1.85, 2.8]) {
-      addBox(widthX + 0.36, 0.12, lengthZ - 0.2, x, sy, zCenter, shelfBoardMat, { collide: false });
+      addBox(widthX + 0.36, 0.12, lengthZ - 0.2, x, sy, zCenter, shelfBoardMat, { collide: false, castShadow: false });
       const steps = Math.floor(lengthZ / 1.35);
       for (let i = 0; i < steps; i++) {
         const pz = zCenter - lengthZ / 2 + 0.8 + i * 1.35;
-        const matA = productMats[(i + Math.abs(Math.round(x))) % productMats.length];
-        const matB = productMats[(i + 3 + Math.abs(Math.round(x))) % productMats.length];
+        const mIdxA = (i + Math.abs(Math.round(x))) % productPalette.length;
+        const mIdxB = (i + 3 + Math.abs(Math.round(x))) % productPalette.length;
 
-        const boxA = new THREE.Mesh(
-          i % 2 === 0 ? new THREE.BoxGeometry(0.42, 0.56, 0.72) : new THREE.CylinderGeometry(0.18, 0.2, 0.56, 12),
-          matA
-        );
-        boxA.position.set(x - widthX / 2 - 0.04, sy + 0.34, pz);
-        boxA.castShadow = true;
-        mapGroup.add(boxA);
-
-        const boxB = new THREE.Mesh(
-          i % 2 === 1 ? new THREE.BoxGeometry(0.42, 0.52, 0.68) : new THREE.CylinderGeometry(0.17, 0.19, 0.52, 12),
-          matB
-        );
-        boxB.position.set(x + widthX / 2 + 0.04, sy + 0.32, pz);
-        boxB.castShadow = true;
-        mapGroup.add(boxB);
+        if (i % 2 === 0) {
+          shelfBoxTransforms[mIdxA].push(new THREE.Vector3(x - widthX / 2 - 0.04, sy + 0.34, pz));
+          shelfCanTransforms[mIdxB].push(new THREE.Vector3(x + widthX / 2 + 0.04, sy + 0.32, pz));
+        } else {
+          shelfCanTransforms[mIdxA].push(new THREE.Vector3(x - widthX / 2 - 0.04, sy + 0.34, pz));
+          shelfBoxTransforms[mIdxB].push(new THREE.Vector3(x + widthX / 2 + 0.04, sy + 0.32, pz));
+        }
       }
     }
 
@@ -344,6 +353,34 @@ export function buildSupermarketMap(scene) {
     buildGroceryGondola(ax, 8.5, 9.2);
     buildGroceryGondola(ax, -8.5, 9.2);
   }
+
+  // Batch all 288 decorative shelf packages into 16 fast InstancedMesh draw calls!
+  const shelfBoxGeo = new THREE.BoxGeometry(0.42, 0.56, 0.7);
+  const shelfCanGeo = new THREE.CylinderGeometry(0.18, 0.2, 0.54, 10);
+  productMats.forEach((pMat, idx) => {
+    const boxes = shelfBoxTransforms[idx];
+    if (boxes.length) {
+      const inst = new THREE.InstancedMesh(shelfBoxGeo, pMat, boxes.length);
+      boxes.forEach((pt, k) => {
+        dummyObj.position.copy(pt);
+        dummyObj.updateMatrix();
+        inst.setMatrixAt(k, dummyObj.matrix);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      mapGroup.add(inst);
+    }
+    const cans = shelfCanTransforms[idx];
+    if (cans.length) {
+      const inst = new THREE.InstancedMesh(shelfCanGeo, pMat, cans.length);
+      cans.forEach((pt, k) => {
+        dummyObj.position.copy(pt);
+        dummyObj.updateMatrix();
+        inst.setMatrixAt(k, dummyObj.matrix);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      mapGroup.add(inst);
+    }
+  });
 
   addHangingSign(-12, 6.2, 0, 5.4, 1.5, 'AISLE 2 • SNACKS', 'CHIPS & COOKIES', '#1e3a8a', '#38e8ff');
   addHangingSign(0, 6.2, 0, 5.4, 1.5, 'AISLE 3 • DRINKS', 'JUICE & SODA', '#1e3a8a', '#ffde1a');
@@ -595,9 +632,17 @@ export function buildSupermarketMap(scene) {
     return 'AISLE 5 • PANTRY';
   }
 
+  function setGraphicsQuality({ reflections = false, caustics = true } = {}) {
+    floorReflector.visible = Boolean(reflections);
+    produceCaustics.visible = Boolean(caustics);
+    frozenCaustics.visible = Boolean(caustics);
+  }
+
   function updateEffects(elapsed) {
-    produceCaustics.material.uniforms.uTime.value = elapsed;
-    frozenCaustics.material.uniforms.uTime.value = elapsed * 0.85;
+    if (produceCaustics.visible) {
+      produceCaustics.material.uniforms.uTime.value = elapsed;
+      frozenCaustics.material.uniforms.uTime.value = elapsed * 0.85;
+    }
     blenderBlades.rotation.y = elapsed * 11;
     blenderGlowRing.material.opacity = 0.28 + Math.sin(elapsed * 5) * 0.12;
   }
@@ -612,6 +657,7 @@ export function buildSupermarketMap(scene) {
     botSpawnPoints,
     bounds: { minX: -31.5, maxX: 31.5, minZ: -35.5, maxZ: 35.5 },
     getAisleName,
+    setGraphicsQuality,
     updateEffects
   };
 }

@@ -37,6 +37,13 @@ export class GameHUD {
     this.elChipScope = document.getElementById('chip-scope');
     this.elModeBadge = document.getElementById('hud-mode-badge');
     this.elOrbs = document.getElementById('hud-orbs');
+    this.elPing = document.getElementById('hud-ping');
+    this.elRivalsCount = document.getElementById('hud-rivals-count');
+    this.elRivalsIcon = document.getElementById('hud-rivals-icon');
+    this.elScoreboard = document.getElementById('scoreboard-overlay');
+    this.elSbMode = document.getElementById('sb-mode-label');
+    this.elSbRoom = document.getElementById('sb-room-code');
+    this.elSbRows = document.getElementById('sb-rows');
     this.elBeatRing = document.getElementById('beat-ring');
     this.elCritBadge = document.getElementById('crit-squeeze-badge');
     this.elJuiceFill = document.getElementById('hud-juice-fill');
@@ -93,6 +100,12 @@ export class GameHUD {
     });
   }
 
+  setCrosshairColor(hexColor) {
+    if (!this.elCrosshair || !hexColor) return;
+    const dot = this.elCrosshair.querySelector('.crosshair-dot');
+    if (dot) dot.style.background = hexColor;
+  }
+
   initFruit(fruit, opts = {}) {
     const weaponName = opts.weaponName || fruit.weaponName;
     const magSize = opts.magSize || fruit.magSize;
@@ -114,6 +127,13 @@ export class GameHUD {
       this.elOrbs.classList.toggle('hidden', gameMode !== 'smoothie');
       this.elOrbs.textContent = '🧃 0 ORBS';
     }
+    if (this.elPing) {
+      this.elPing.classList.toggle('hidden', !opts.multiplayer);
+    }
+    if (this.elRivalsIcon) {
+      this.elRivalsIcon.textContent = opts.multiplayer ? '🌐' : '🤖';
+    }
+    this.setScoreboardVisible(false);
     if (this.elPauseRole) this.elPauseRole.textContent = fruit.role;
     if (this.elPauseName) this.elPauseName.textContent = `${fruit.emoji} ${fruit.name}`;
     if (this.elPauseLoadout) this.elPauseLoadout.textContent = `${weaponName} • ${fruit.meleeName}`;
@@ -139,6 +159,9 @@ export class GameHUD {
     smoothieScore = 0,
     carriedOrbs = 0,
     gameMode = 'ffa',
+    multiplayer = false,
+    pingMs = 0,
+    rivalCount = 6,
     juiceMeter = 0,
     grenadeCooldown = 0,
     mangoSyrup = false,
@@ -194,6 +217,13 @@ export class GameHUD {
 
     if (this.elOrbs && gameMode === 'smoothie') {
       this.elOrbs.textContent = carriedOrbs > 0 ? `🧃 ${carriedOrbs} -> BLENDER` : '🧃 0 ORBS';
+    }
+    if (this.elPing && multiplayer) {
+      this.elPing.classList.remove('hidden');
+      this.elPing.textContent = `🌐 ${pingMs}ms`;
+    }
+    if (this.elRivalsCount) {
+      this.elRivalsCount.textContent = String(rivalCount);
     }
     if (this.elJuiceFill) {
       this.elJuiceFill.style.width = `${Math.round(Math.max(0, Math.min(1, juiceMeter)) * 100)}%`;
@@ -324,7 +354,38 @@ export class GameHUD {
     }, 3800);
   }
 
-  drawMinimap(playerPos, playerYaw, bots, bounds, juiceOrbs = []) {
+  setScoreboardVisible(visible) {
+    this.elScoreboard?.classList.toggle('hidden', !visible);
+  }
+
+  renderScoreboard({ roomCode = 'SOLO', gameMode = 'ffa', rows = [] } = {}) {
+    if (!this.elSbRows) return;
+    if (this.elSbRoom) this.elSbRoom.textContent = roomCode ? `ROOM ${roomCode}` : 'SOLO';
+    if (this.elSbMode) {
+      this.elSbMode.textContent = gameMode === 'smoothie' ? 'SMOOTHIE KING • FIRST TO BLEND' : 'FREE-FOR-ALL ARENA';
+    }
+    this.elSbRows.innerHTML = '';
+    const sorted = [...rows].sort((a, b) => (b.score - a.score) || (b.kills - a.kills));
+    for (const r of sorted) {
+      const div = document.createElement('div');
+      div.className = `sb-row${r.isMe ? ' is-me' : ''}`;
+      const cells = [
+        `${r.emoji} ${r.name}${r.isBot ? ' [BOT]' : ''}`,
+        String(r.kills),
+        String(r.deaths),
+        String(r.score),
+        r.isBot ? 'AI' : `${r.ping ?? 0}ms`
+      ];
+      cells.forEach((txt) => {
+        const sp = document.createElement('span');
+        sp.textContent = txt;
+        div.appendChild(sp);
+      });
+      this.elSbRows.appendChild(div);
+    }
+  }
+
+  drawMinimap(playerPos, playerYaw, bots, bounds, juiceOrbs = [], remotePlayers = []) {
     const ctx = this.minimapCtx;
     const w = this.elMinimap.width;
     const h = this.elMinimap.height;
@@ -359,6 +420,18 @@ export class GameHUD {
       ctx.beginPath();
       ctx.arc(toX(orb.x), toY(orb.z), 3, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    for (const rp of remotePlayers) {
+      if (!rp.alive) continue;
+      if (rp.fruit.id === 'tomato' && rp.tomatoMode === 'stealth') continue;
+      ctx.fillStyle = '#ff4655';
+      ctx.beginPath();
+      ctx.arc(toX(rp.pos.x), toY(rp.pos.z), 4.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
     }
 
     for (const bot of bots) {

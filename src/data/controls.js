@@ -1,5 +1,29 @@
 const STORAGE_KEY = 'fruitps_controls_v1';
 
+export const GRAPHICS_PRESETS = {
+  low: {
+    renderScale: 0.75,
+    shadows: 'off',
+    bloom: false,
+    reflections: false,
+    caustics: false
+  },
+  medium: {
+    renderScale: 1.0,
+    shadows: 'medium',
+    bloom: true,
+    reflections: false,
+    caustics: true
+  },
+  high: {
+    renderScale: 1.5,
+    shadows: 'high',
+    bloom: true,
+    reflections: true,
+    caustics: true
+  }
+};
+
 export const DEFAULT_CONTROLS = {
   moveForward: 'KeyW',
   moveBackward: 'KeyS',
@@ -17,7 +41,25 @@ export const DEFAULT_CONTROLS = {
   slotMelee: 'Digit2',
   quickSwitch: 'KeyQ',
   sensitivity: 1.0,
-  volume: 0.85
+  volume: 0.85,
+  playerName: '',
+  sfxVolume: 1.25,
+  musicVolume: 0.7,
+  ambienceEnabled: true,
+  gfxPreset: 'medium',
+  renderScale: 1.0,
+  shadows: 'medium',
+  bloom: true,
+  reflections: false,
+  caustics: true,
+  showFps: true,
+  fov: 75,
+  scopeMode: 'hold',
+  adsSens: 0.55,
+  autoReload: true,
+  crosshairColor: '#38e8ff',
+  botDifficulty: 'normal',
+  bulletCamEnabled: true
 };
 
 export const CONTROL_LABELS = [

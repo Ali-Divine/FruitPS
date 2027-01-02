@@ -10,6 +10,9 @@ class SoundEngine {
     this.ambienceMode = 'off';
     this.muted = false;
     this.volume = 0.85;
+    this.sfxVolume = 1.25;
+    this.musicVolume = 0.7;
+    this.ambienceEnabled = true;
 
     // Adaptive Beat-Synced Music Sequencer
     this.musicTimer = null;
@@ -32,6 +35,14 @@ class SoundEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.volume * 1.25;
 
+      this.sfxGain = this.ctx.createGain();
+      this.sfxGain.gain.value = this.sfxVolume;
+      this.sfxGain.connect(this.masterGain);
+
+      this.musicGain = this.ctx.createGain();
+      this.musicGain.gain.value = this.musicVolume;
+      this.musicGain.connect(this.masterGain);
+
       const comp = this.ctx.createDynamicsCompressor();
       comp.threshold.value = -4;
       comp.knee.value = 10;
@@ -42,7 +53,7 @@ class SoundEngine {
       comp.connect(this.ctx.destination);
 
       this.gunBus = this.ctx.createGain();
-      this.gunBus.gain.value = 1.45;
+      this.gunBus.gain.value = 1.15;
       if (typeof this.ctx.createWaveShaper === 'function') {
         const shaper = this.ctx.createWaveShaper();
         const k = 28;
@@ -55,9 +66,9 @@ class SoundEngine {
         shaper.curve = curve;
         shaper.oversample = '2x';
         this.gunBus.connect(shaper);
-        shaper.connect(this.masterGain);
+        shaper.connect(this.sfxGain);
       } else {
-        this.gunBus.connect(this.masterGain);
+        this.gunBus.connect(this.sfxGain);
       }
 
       const irLen = Math.floor(this.ctx.sampleRate * 0.72);
@@ -74,7 +85,7 @@ class SoundEngine {
       this.reverbSend = this.ctx.createGain();
       this.reverbSend.gain.value = 0.36;
       this.reverbSend.connect(convolver);
-      convolver.connect(this.masterGain);
+      convolver.connect(this.sfxGain);
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -86,6 +97,32 @@ class SoundEngine {
     this.volume = Math.max(0, Math.min(1, vol));
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setValueAtTime(this.muted ? 0 : this.volume * 1.25, this.ctx.currentTime);
+    }
+  }
+
+  setSfxVolume(vol) {
+    this.sfxVolume = Math.max(0, Math.min(1.5, vol));
+    if (this.sfxGain && this.ctx) {
+      this.sfxGain.gain.setValueAtTime(this.sfxVolume, this.ctx.currentTime);
+    }
+  }
+
+  setMusicVolume(vol) {
+    this.musicVolume = Math.max(0, Math.min(1, vol));
+    if (this.musicGain && this.ctx) {
+      this.musicGain.gain.setValueAtTime(this.musicVolume, this.ctx.currentTime);
+    }
+  }
+
+  setAmbienceEnabled(enabled) {
+    this.ambienceEnabled = Boolean(enabled);
+    if (!this.ambienceEnabled) {
+      this.stopAmbienceNodes();
+      if (this.ambienceMode === 'game' && !this.muted) {
+        this.startMusic();
+      }
+    } else if (this.ambienceMode !== 'off' && !this.muted) {
+      this.startAmbience(this.ambienceMode);
     }
   }
 
@@ -186,7 +223,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.075 + intensity * 0.04, time);
       gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.12);
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(this.musicGain || this.masterGain);
       osc.start(time);
       osc.stop(time + 0.13);
     }
@@ -205,7 +242,7 @@ class SoundEngine {
       gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.14);
       osc.connect(filter);
       filter.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(this.musicGain || this.masterGain);
       osc.start(time);
       osc.stop(time + 0.15);
     }
@@ -230,7 +267,7 @@ class SoundEngine {
       gain.gain.setValueAtTime(0.028 * intensity, time);
       gain.gain.exponentialRampToValueAtTime(0.0001, time + 0.09);
       osc.connect(gain);
-      gain.connect(this.masterGain);
+      gain.connect(this.musicGain || this.masterGain);
       osc.start(time);
       osc.stop(time + 0.1);
     }
@@ -254,7 +291,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, time + duration);
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.musicGain || this.masterGain);
     src.start(time);
   }
 
@@ -266,52 +303,56 @@ class SoundEngine {
 
     this.stopAmbienceNodes();
 
-    const ambGain = ctx.createGain();
-    ambGain.gain.value = mode === 'game' ? 0.036 : 0.028;
-    ambGain.connect(this.masterGain);
-    this.ambienceGain = ambGain;
+    if (this.ambienceEnabled) {
+      const ambGain = ctx.createGain();
+      ambGain.gain.value = mode === 'game' ? 0.036 : 0.028;
+      ambGain.connect(this.sfxGain || this.masterGain);
+      this.ambienceGain = ambGain;
 
-    const len = ctx.sampleRate * 2;
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    let lastOut = 0;
-    for (let i = 0; i < len; i++) {
-      const white = Math.random() * 2 - 1;
-      lastOut = (lastOut + 0.025 * white) / 1.025;
-      data[i] = lastOut * 2.8;
+      const len = ctx.sampleRate * 2;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let lastOut = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        lastOut = (lastOut + 0.025 * white) / 1.025;
+        data[i] = lastOut * 2.8;
+      }
+      const noise = ctx.createBufferSource();
+      noise.buffer = buf;
+      noise.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = mode === 'game' ? 380 : 280;
+
+      noise.connect(filter);
+      filter.connect(ambGain);
+      noise.start();
+      this.ambienceNoise = noise;
+
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = mode === 'game' ? 60 : 110;
+      const oscGain = ctx.createGain();
+      oscGain.gain.value = mode === 'game' ? 0.1 : 0.08;
+      osc.connect(oscGain);
+      oscGain.connect(ambGain);
+      osc.start();
+      this.ambienceOsc = osc;
     }
-    const noise = ctx.createBufferSource();
-    noise.buffer = buf;
-    noise.loop = true;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = mode === 'game' ? 380 : 280;
-
-    noise.connect(filter);
-    filter.connect(ambGain);
-    noise.start();
-    this.ambienceNoise = noise;
-
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.value = mode === 'game' ? 60 : 110;
-    const oscGain = ctx.createGain();
-    oscGain.gain.value = mode === 'game' ? 0.1 : 0.08;
-    osc.connect(oscGain);
-    oscGain.connect(ambGain);
-    osc.start();
-    this.ambienceOsc = osc;
 
     clearInterval(this.paTimer);
     if (mode === 'game') {
       this.startMusic();
-      this.paTimer = setInterval(() => {
-        if (!this.muted && this.ambienceMode === 'game') {
-          this.tone(784, 784, 0.28, 'sine', 0.026, 0, true);
-          this.tone(659, 659, 0.36, 'sine', 0.024, 0.24, true);
-        }
-      }, 26000);
+      if (this.ambienceEnabled) {
+        this.paTimer = setInterval(() => {
+          if (!this.muted && this.ambienceMode === 'game' && this.ambienceEnabled) {
+            this.tone(784, 784, 0.28, 'sine', 0.026, 0, true);
+            this.tone(659, 659, 0.36, 'sine', 0.024, 0.24, true);
+          }
+        }, 26000);
+      }
     } else {
       this.stopMusic();
     }
@@ -347,7 +388,7 @@ class SoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.sfxGain || this.masterGain);
     if (useReverb && this.reverbSend) {
       gain.connect(this.reverbSend);
     }
@@ -378,7 +419,7 @@ class SoundEngine {
 
     src.connect(filter);
     filter.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(this.sfxGain || this.masterGain);
     if (useReverb && this.reverbSend) {
       gain.connect(this.reverbSend);
     }

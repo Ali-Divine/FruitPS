@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { ARSENAL_WEAPONS } from '../data/fruits.js';
+import { mpClient } from '../net/multiplayerClient.js';
 import { createFruitCharacter, animateFruitCharacter, buildArsenalWeapon } from '../models/fruitModels.js';
 import {
   getSupermarketTileMaps,
@@ -39,6 +40,7 @@ export class LobbyView {
     this.selectedIndex = 0;
     this.selectedArsenalId = fruits[0]?.arsenalId || 'rifle';
     this.selectedGameMode = 'ffa';
+    this.isMultiplayer = false;
     this.previewMelee = false;
 
     this.scene = new THREE.Scene();
@@ -112,12 +114,12 @@ export class LobbyView {
     floor.receiveShadow = true;
     this.envGroup.add(floor);
 
-    const lobbyReflector = new Reflector(new THREE.CircleGeometry(15, 48), {
+    const lobbyReflector = new Reflector(new THREE.CircleGeometry(15, 36), {
       clipBias: 0.003,
-      textureWidth: 512,
-      textureHeight: 512,
+      textureWidth: 256,
+      textureHeight: 256,
       color: 0x94a3b8,
-      multisample: 2,
+      multisample: 0,
       shader: FresnelFloorReflectorShader
     });
     lobbyReflector.rotation.x = -Math.PI / 2;
@@ -125,6 +127,8 @@ export class LobbyView {
     lobbyReflector.material.transparent = true;
     lobbyReflector.material.depthWrite = false;
     lobbyReflector.material.uniforms.uOpacity.value = 0.32;
+    lobbyReflector.visible = false;
+    this.lobbyReflector = lobbyReflector;
     this.envGroup.add(lobbyReflector);
 
     this.lobbyCaustics = createWaterCausticsPlane(6.5, 6.5, 0x38e8ff);
@@ -225,6 +229,17 @@ export class LobbyView {
     this.elArsenalChips = document.getElementById('arsenal-chips');
     this.elModeFfa = document.getElementById('mode-ffa-btn');
     this.elModeSmoothie = document.getElementById('mode-smoothie-btn');
+    this.elMpTabSolo = document.getElementById('mp-tab-solo');
+    this.elMpTabMulti = document.getElementById('mp-tab-multi');
+    this.elMpRoomBox = document.getElementById('mp-room-box');
+    this.elMpNameInput = document.getElementById('mp-name-input');
+    this.elMpRoomInput = document.getElementById('mp-room-input');
+    this.elMpHostBtn = document.getElementById('mp-host-btn');
+    this.elMpJoinBtn = document.getElementById('mp-join-btn');
+    this.elMpLeaveBtn = document.getElementById('mp-leave-btn');
+    this.elMpBotsChk = document.getElementById('mp-bots-chk');
+    this.elMpStatus = document.getElementById('mp-status-text');
+    this.elMpPlayersList = document.getElementById('mp-players-list');
 
     this.elName = document.getElementById('fruit-name');
     this.elTag = document.getElementById('fruit-tag');
@@ -273,6 +288,7 @@ export class LobbyView {
         chip.addEventListener('click', () => {
           this.selectedArsenalId = weapon.id;
           this.syncArsenalUI();
+          this.pushLobbyNetUpdate();
           this.onSelectIndex(this.selectedIndex);
         });
         this.elArsenalChips.appendChild(chip);
@@ -284,10 +300,91 @@ export class LobbyView {
       this.selectedGameMode = mode;
       this.elModeFfa?.classList.toggle('active', mode === 'ffa');
       this.elModeSmoothie?.classList.toggle('active', mode === 'smoothie');
+      this.pushLobbyNetUpdate();
       this.onSelectIndex(this.selectedIndex);
     };
     this.elModeFfa?.addEventListener('click', () => setMode('ffa'));
     this.elModeSmoothie?.addEventListener('click', () => setMode('smoothie'));
+
+    // Multiplayer Lobby Controls
+    try {
+      const savedName = localStorage.getItem('fruitps_player_name');
+      if (this.elMpNameInput) {
+        this.elMpNameInput.value = savedName || `Player${Math.floor(10 + Math.random() * 89)}`;
+      }
+    } catch {}
+
+    const setMpTab = (isMulti) => {
+      this.isMultiplayer = isMulti;
+      this.elMpTabSolo?.classList.toggle('active', !isMulti);
+      this.elMpTabMulti?.classList.toggle('active', isMulti);
+      this.elMpRoomBox?.classList.toggle('hidden', !isMulti);
+      this.syncStartButtonLabel();
+    };
+    this.elMpTabSolo?.addEventListener('click', () => {
+      setMpTab(false);
+      this.onSelectIndex(this.selectedIndex);
+    });
+    this.elMpTabMulti?.addEventListener('click', () => {
+      setMpTab(true);
+      this.onSelectIndex(this.selectedIndex);
+    });
+
+    this.elMpNameInput?.addEventListener('change', () => {
+      try { localStorage.setItem('fruitps_player_name', this.elMpNameInput.value.trim()); } catch {}
+      this.pushLobbyNetUpdate();
+    });
+    this.elMpBotsChk?.addEventListener('change', () => {
+      this.pushLobbyNetUpdate();
+    });
+
+    const joinWithCode = async (codeOverride = null) => {
+      const fruit = this.fruits[this.selectedIndex];
+      const code = (codeOverride || this.elMpRoomInput?.value || 'MART').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'MART';
+      if (this.elMpRoomInput) this.elMpRoomInput.value = code;
+      const name = this.elMpNameInput?.value?.trim() || fruit.name;
+      try { localStorage.setItem('fruitps_player_name', name); } catch {}
+      if (this.elMpStatus) this.elMpStatus.textContent = `Connecting to room ${code}...`;
+      try {
+        await mpClient.connectAndJoin({
+          name,
+          fruitId: fruit.id,
+          arsenalId: this.selectedArsenalId,
+          maxHp: fruit.maxHp,
+          roomCode: code,
+          gameMode: this.selectedGameMode,
+          botsFill: Boolean(this.elMpBotsChk?.checked),
+          inMatch: false
+        });
+      } catch (err) {
+        if (this.elMpStatus) this.elMpStatus.textContent = `⚠️ ${err.message} (Run npm run dev or server)`;
+      }
+    };
+
+    this.elMpHostBtn?.addEventListener('click', () => {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = '';
+      for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+      joinWithCode(code);
+    });
+    this.elMpJoinBtn?.addEventListener('click', () => joinWithCode(null));
+    this.elMpLeaveBtn?.addEventListener('click', () => {
+      mpClient.leaveRoom();
+      this.renderMpRoster({ players: [], roomCode: '', hostId: null });
+    });
+
+    mpClient.on('roster', (data) => this.renderMpRoster(data));
+    mpClient.on('match_started', (data) => {
+      if (!this.isMultiplayer || this.elLobby.classList.contains('hidden')) return;
+      this.onStartGame({
+        fruit: this.fruits[this.selectedIndex],
+        arsenalId: this.selectedArsenalId,
+        gameMode: data.gameMode || this.selectedGameMode,
+        multiplayer: true,
+        botsFill: Boolean(data.botsFill),
+        joinedSpawn: null
+      });
+    });
 
     this.elPrev.addEventListener('click', () => {
       this.selectFruit((this.selectedIndex - 1 + this.fruits.length) % this.fruits.length);
@@ -295,11 +392,33 @@ export class LobbyView {
     this.elNext.addEventListener('click', () => {
       this.selectFruit((this.selectedIndex + 1) % this.fruits.length);
     });
-    this.elStart.addEventListener('click', () => {
+    this.elStart.addEventListener('click', async () => {
+      if (!this.isMultiplayer) {
+        if (mpClient.inRoom()) mpClient.leaveRoom();
+        this.onStartGame({
+          fruit: this.fruits[this.selectedIndex],
+          arsenalId: this.selectedArsenalId,
+          gameMode: this.selectedGameMode,
+          multiplayer: false,
+          botsFill: true
+        });
+        return;
+      }
+
+      if (!mpClient.inRoom()) {
+        await joinWithCode(null);
+        if (!mpClient.inRoom()) return;
+      }
+
+      const mode = mpClient.isHost() ? this.selectedGameMode : mpClient.gameMode || this.selectedGameMode;
+      const botsFill = mpClient.isHost() ? Boolean(this.elMpBotsChk?.checked) : mpClient.botsFill;
+      mpClient.sendStartMatch({ gameMode: mode, botsFill });
       this.onStartGame({
         fruit: this.fruits[this.selectedIndex],
         arsenalId: this.selectedArsenalId,
-        gameMode: this.selectedGameMode
+        gameMode: mode,
+        multiplayer: true,
+        botsFill
       });
     });
 
@@ -360,6 +479,70 @@ export class LobbyView {
     }
   }
 
+  pushLobbyNetUpdate() {
+    if (!this.isMultiplayer || !mpClient.inRoom()) return;
+    const fruit = this.fruits[this.selectedIndex];
+    mpClient.sendLobbyUpdate({
+      name: this.elMpNameInput?.value?.trim() || fruit.name,
+      fruitId: fruit.id,
+      arsenalId: this.selectedArsenalId,
+      maxHp: fruit.maxHp,
+      gameMode: this.selectedGameMode,
+      botsFill: Boolean(this.elMpBotsChk?.checked)
+    });
+  }
+
+  syncStartButtonLabel() {
+    const labelEl = this.elStart?.querySelector('.start-btn-text');
+    if (!labelEl) return;
+    if (!this.isMultiplayer) {
+      labelEl.textContent = 'START GAME';
+    } else if (mpClient.inRoom()) {
+      labelEl.textContent = mpClient.isHost() ? 'START ROOM MATCH' : 'DROP INTO ARENA';
+    } else {
+      labelEl.textContent = 'JOIN & START';
+    }
+  }
+
+  renderMpRoster({ roomCode, hostId, gameMode, botsFill, players = [] } = {}) {
+    this.syncStartButtonLabel();
+    const inRoom = Boolean(roomCode);
+    this.elMpLeaveBtn?.classList.toggle('hidden', !inRoom);
+
+    if (this.elMpStatus) {
+      this.elMpStatus.textContent = inRoom
+        ? `🟢 ROOM ${roomCode} (${players.length} in squad) • Share code with friends!`
+        : 'Create or join a room code to play together.';
+    }
+    if (inRoom && gameMode && !mpClient.isHost()) {
+      this.selectedGameMode = gameMode;
+      this.elModeFfa?.classList.toggle('active', gameMode === 'ffa');
+      this.elModeSmoothie?.classList.toggle('active', gameMode === 'smoothie');
+      if (this.elMpBotsChk && typeof botsFill === 'boolean') this.elMpBotsChk.checked = botsFill;
+    }
+
+    if (this.elMpPlayersList) {
+      this.elMpPlayersList.innerHTML = '';
+      players.forEach((pl) => {
+        const fruitObj = this.fruits.find((f) => f.id === pl.fruitId) || this.fruits[0];
+        const row = document.createElement('div');
+        row.className = 'mp-player-chip';
+        const isMe = pl.id === mpClient.playerId;
+        const left = document.createElement('span');
+        left.textContent = `${fruitObj.emoji} ${pl.name}${isMe ? ' (YOU)' : ''}`;
+        const right = document.createElement('span');
+        if (pl.id === hostId) {
+          right.className = 'mp-host-tag';
+          right.textContent = pl.inMatch ? 'IN MATCH' : 'HOST';
+        } else {
+          right.textContent = pl.inMatch ? 'IN GAME' : 'READY';
+        }
+        row.append(left, right);
+        this.elMpPlayersList.appendChild(row);
+      });
+    }
+  }
+
   selectFruit(index, notify = true) {
     this.selectedIndex = index;
     const fruit = this.fruits[index];
@@ -374,6 +557,7 @@ export class LobbyView {
 
     this.syncWeaponPreview();
     this.syncArsenalUI();
+    this.pushLobbyNetUpdate();
 
     document.documentElement.style.setProperty('--fruit-accent', fruit.color);
     this.pedRing.material.color.set(fruit.color);
@@ -423,6 +607,11 @@ export class LobbyView {
     this.charMount.scale.copy(prevScale);
     this.activeChar.rotation.y = prevYaw;
     return dataUrl;
+  }
+
+  setGraphicsQuality({ reflections = false, caustics = true } = {}) {
+    if (this.lobbyReflector) this.lobbyReflector.visible = Boolean(reflections);
+    if (this.lobbyCaustics) this.lobbyCaustics.visible = Boolean(caustics);
   }
 
   setVisible(visible) {

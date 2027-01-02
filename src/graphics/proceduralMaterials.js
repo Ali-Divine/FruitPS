@@ -129,7 +129,7 @@ function buildMapsFromHeightfield(
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeat[0], repeat[1]);
-    tex.anisotropy = 4;
+    tex.anisotropy = 2;
     tex.channel = 0;
     if (isSRGB) tex.colorSpace = THREE.SRGBColorSpace;
     tex.needsUpdate = true;
@@ -148,14 +148,13 @@ let cachedTileMaps = null;
 export function getSupermarketTileMaps() {
   if (cachedTileMaps) return cachedTileMaps;
   cachedTileMaps = buildMapsFromHeightfield(
-    512,
+    256,
     (u, v) => {
       const gx = (u * 4) % 1;
       const gy = (v * 4) % 1;
       const grout = gx < 0.036 || gy < 0.036 || gx > 0.964 || gy > 0.964;
-      const speck = fbm2(u * 44, v * 44, 4);
-      const chip = fbm2(u * 96 + 2.1, v * 96 + 5.7, 2);
-      return grout ? 0.14 : 0.72 + speck * 0.18 + chip * 0.08;
+      const speck = fbm2(u * 40, v * 40, 3);
+      return grout ? 0.14 : 0.72 + speck * 0.22;
     },
     {
       repeat: [22, 24],
@@ -194,11 +193,11 @@ let cachedWoodMaps = null;
 export function getWoodCrateMaps() {
   if (cachedWoodMaps) return cachedWoodMaps;
   cachedWoodMaps = buildMapsFromHeightfield(
-    256,
+    128,
     (u, v) => {
       const plankGap = ((v * 4) % 1) < 0.05 ? 0.1 : 0.72;
-      const ring = Math.sin(v * 70 + fbm2(u * 8, v * 28, 3) * 6.5) * 0.12;
-      const grain = fbm2(u * 8, v * 42, 4);
+      const ring = Math.sin(v * 70 + fbm2(u * 8, v * 28, 2) * 6.5) * 0.12;
+      const grain = fbm2(u * 8, v * 42, 3);
       return plankGap * (0.64 + grain * 0.26 + ring);
     },
     {
@@ -222,7 +221,7 @@ let cachedButcherMaps = null;
 export function getCuttingBoardMaps() {
   if (cachedButcherMaps) return cachedButcherMaps;
   cachedButcherMaps = buildMapsFromHeightfield(
-    256,
+    128,
     (u, v) => {
       const strip = ((u * 8) % 1) < 0.025 ? 0.45 : 0.78;
       const fineGrain = fbm2(u * 12, v * 48, 3);
@@ -249,9 +248,9 @@ let cachedWallMaps = null;
 export function getPaintedWallMaps() {
   if (cachedWallMaps) return cachedWallMaps;
   cachedWallMaps = buildMapsFromHeightfield(
-    256,
+    128,
     (u, v) => {
-      const roller = fbm2(u * 54, v * 54, 4);
+      const roller = fbm2(u * 54, v * 54, 3);
       const panel = ((u * 3) % 1) < 0.015 ? 0.32 : 0.75;
       return panel * (0.78 + roller * 0.22);
     },
@@ -346,9 +345,9 @@ export function getRealisticFruitTextures(style) {
   let kit;
   if (style === 'orange') {
     kit = buildMapsFromHeightfield(
-      256,
+      128,
       (u, v) => {
-        const cells = Math.sin(u * 96) * Math.sin(v * 96) * 0.25 + fbm2(u * 48, v * 48, 3) * 0.65;
+        const cells = Math.sin(u * 96) * Math.sin(v * 96) * 0.25 + fbm2(u * 48, v * 48, 2) * 0.65;
         return 0.45 + cells * 0.45;
       },
       {
@@ -361,15 +360,15 @@ export function getRealisticFruitTextures(style) {
     );
   } else if (style === 'apple') {
     kit = buildMapsFromHeightfield(
-      256,
-      (u, v) => 0.6 + fbm2(u * 10, v * 28, 3) * 0.25,
+      128,
+      (u, v) => 0.6 + fbm2(u * 10, v * 28, 2) * 0.25,
       {
         repeat: [1, 1],
         normalStrength: 1.45,
         roughnessFn: (u, v, h) => 0.12 + (1 - h) * 0.13,
         aoFn: (u, v, h) => 0.78 + h * 0.22,
         colorFn: (u, v) => {
-          const streak = fbm2(u * 22, v * 5, 4);
+          const streak = fbm2(u * 22, v * 5, 3);
           const lenticel = fbm2(u * 68, v * 68, 2) > 0.74 ? 42 : 0;
           return [
             205 + streak * 46 + lenticel,
@@ -381,8 +380,8 @@ export function getRealisticFruitTextures(style) {
     );
   } else if (style === 'banana') {
     kit = buildMapsFromHeightfield(
-      256,
-      (u, v) => 0.6 + fbm2(u * 38, v * 12, 3) * 0.25,
+      128,
+      (u, v) => 0.6 + fbm2(u * 38, v * 12, 2) * 0.25,
       {
         repeat: [1, 1],
         normalStrength: 1.6,
@@ -391,15 +390,15 @@ export function getRealisticFruitTextures(style) {
         colorFn: (u, v) => {
           const freckle = fbm2(u * 48, v * 48, 2);
           if (freckle > 0.74) return [132, 90, 32];
-          const rib = fbm2(u * 16, v * 7, 3);
+          const rib = fbm2(u * 16, v * 7, 2);
           return [244 + rib * 11, 214 + rib * 18, 42 + rib * 24];
         }
       }
     );
   } else if (style === 'avocado') {
     kit = buildMapsFromHeightfield(
-      256,
-      (u, v) => fbm2(u * 46, v * 46, 4),
+      128,
+      (u, v) => fbm2(u * 46, v * 46, 3),
       {
         repeat: [2, 2],
         normalStrength: 4.8,
@@ -410,8 +409,8 @@ export function getRealisticFruitTextures(style) {
     );
   } else if (style === 'tomato') {
     kit = buildMapsFromHeightfield(
-      256,
-      (u, v) => 0.65 + fbm2(u * 16, v * 16, 3) * 0.2,
+      128,
+      (u, v) => 0.65 + fbm2(u * 16, v * 16, 2) * 0.2,
       {
         repeat: [1, 1],
         normalStrength: 1.2,
@@ -422,8 +421,8 @@ export function getRealisticFruitTextures(style) {
     );
   } else if (style === 'pomegranate') {
     kit = buildMapsFromHeightfield(
-      256,
-      (u, v) => 0.55 + fbm2(u * 26, v * 26, 4) * 0.35,
+      128,
+      (u, v) => 0.55 + fbm2(u * 26, v * 26, 3) * 0.35,
       {
         repeat: [1, 1],
         normalStrength: 2.5,
@@ -434,15 +433,15 @@ export function getRealisticFruitTextures(style) {
     );
   } else if (style === 'grapes') {
     kit = buildMapsFromHeightfield(
-      256,
-      (u, v) => 0.65 + fbm2(u * 22, v * 22, 3) * 0.22,
+      128,
+      (u, v) => 0.65 + fbm2(u * 22, v * 22, 2) * 0.22,
       {
         repeat: [1, 1],
         normalStrength: 1.3,
         roughnessFn: (u, v) => 0.26 + fbm2(u * 12, v * 12, 2) * 0.36,
         aoFn: (u, v, h) => 0.75 + h * 0.25,
         colorFn: (u, v) => {
-          const bloom = fbm2(u * 14, v * 14, 3);
+          const bloom = fbm2(u * 14, v * 14, 2);
           return [95 + bloom * 48, 42 + bloom * 30, 148 + bloom * 56];
         }
       }
@@ -450,15 +449,15 @@ export function getRealisticFruitTextures(style) {
   } else {
     // Realistic fibrous golden-red Mango skin
     kit = buildMapsFromHeightfield(
-      256,
-      (u, v) => 0.62 + fbm2(u * 20, v * 28, 3) * 0.24,
+      128,
+      (u, v) => 0.62 + fbm2(u * 20, v * 28, 2) * 0.24,
       {
         repeat: [1, 1],
         normalStrength: 1.5,
         roughnessFn: (u, v, h) => 0.2 + (1 - h) * 0.16,
         aoFn: (u, v, h) => 0.76 + h * 0.24,
         colorFn: (u, v) => {
-          const blush = THREE.MathUtils.clamp((1 - v) * 1.15 + (fbm2(u * 12, v * 12, 3) - 0.5) * 0.3, 0, 1);
+          const blush = THREE.MathUtils.clamp((1 - v) * 1.15 + (fbm2(u * 12, v * 12, 2) - 0.5) * 0.3, 0, 1);
           const r = 242 - blush * 20;
           const g = 178 - blush * 110;
           const b = 28 + blush * 45;

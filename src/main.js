@@ -15,9 +15,10 @@ import { SettingsModal } from './ui/settingsModal.js';
 import { FpsEngine } from './game/fpsEngine.js';
 
 const canvasRoot = document.getElementById('canvas-root');
+const fpsCounterEl = document.getElementById('fps-counter');
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.0));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -29,23 +30,18 @@ let appState = 'LOBBY';
 let activeMatchConfig = {
   fruit: FRUITS[0],
   arsenalId: FRUITS[0].arsenalId || 'rifle',
-  gameMode: 'ffa'
+  gameMode: 'ffa',
+  multiplayer: false,
+  botsFill: true
 };
 
 const controls = loadControls();
-sfx.setVolume(controls.volume);
 
 const loadingScreen = new LoadingScreen();
 const hud = new GameHUD();
-hud.updateKeybindBadges(controls);
 
 const fpsEngine = new FpsEngine(renderer, hud, controls, () => {
   returnToLobby();
-});
-
-const settingsModal = new SettingsModal(controls, (updated) => {
-  hud.updateKeybindBadges(updated);
-  fpsEngine.setControls(updated);
 });
 
 const lobby = new LobbyView(
@@ -58,7 +54,13 @@ const lobby = new LobbyView(
     sfx.startClick();
     activeMatchConfig = matchConfig?.fruit
       ? matchConfig
-      : { fruit: matchConfig, arsenalId: matchConfig.arsenalId || 'rifle', gameMode: 'ffa' };
+      : {
+          fruit: matchConfig,
+          arsenalId: matchConfig.arsenalId || 'rifle',
+          gameMode: 'ffa',
+          multiplayer: false,
+          botsFill: true
+        };
     const portraitUrl = lobby.capturePortrait(renderer);
     hud.setCharacterPortrait(portraitUrl);
 
@@ -70,7 +72,9 @@ const lobby = new LobbyView(
       sfx.startAmbience('game');
       fpsEngine.startMatch(activeMatchConfig.fruit, {
         arsenalId: activeMatchConfig.arsenalId,
-        gameMode: activeMatchConfig.gameMode
+        gameMode: activeMatchConfig.gameMode,
+        multiplayer: activeMatchConfig.multiplayer,
+        botsFill: activeMatchConfig.botsFill
       });
     });
   }
@@ -101,10 +105,42 @@ composer.addPass(renderPass);
 composer.addPass(bloomPass);
 composer.addPass(outputPass);
 
+function applySettings(cfg) {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const scale = Math.min(window.devicePixelRatio || 1, cfg.renderScale ?? 1.0);
+  renderer.setPixelRatio(scale);
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  bloomPass.setSize(w, h);
+  renderer.shadowMap.enabled = cfg.shadows !== 'off';
+
+  lobby.setGraphicsQuality({ reflections: cfg.reflections, caustics: cfg.caustics });
+  fpsEngine.setGraphicsQuality(cfg);
+  fpsEngine.setControls(cfg);
+
+  sfx.setVolume(cfg.volume ?? 0.85);
+  sfx.setSfxVolume(cfg.sfxVolume ?? 1.25);
+  sfx.setMusicVolume(cfg.musicVolume ?? 0.7);
+  sfx.setAmbienceEnabled(cfg.ambienceEnabled !== false);
+
+  hud.updateKeybindBadges(cfg);
+  hud.setCrosshairColor(cfg.crosshairColor || '#38e8ff');
+  if (fpsCounterEl) {
+    fpsCounterEl.classList.toggle('hidden', !cfg.showFps);
+  }
+}
+
+const settingsModal = new SettingsModal(controls, (updated) => {
+  applySettings(updated);
+});
+applySettings(controls);
+
 function returnToLobby() {
   fpsEngine.stopMatch();
   appState = 'LOBBY';
   sfx.startAmbience('lobby');
+  lobby.pushLobbyNetUpdate?.();
   lobby.setVisible(true);
 }
 
@@ -134,7 +170,9 @@ document.getElementById('resume-btn').addEventListener('click', () => {
 document.getElementById('restart-match-btn').addEventListener('click', () => {
   fpsEngine.startMatch(activeMatchConfig.fruit, {
     arsenalId: activeMatchConfig.arsenalId,
-    gameMode: activeMatchConfig.gameMode
+    gameMode: activeMatchConfig.gameMode,
+    multiplayer: activeMatchConfig.multiplayer,
+    botsFill: activeMatchConfig.botsFill
   });
   fpsEngine.requestLock();
 });
@@ -171,22 +209,46 @@ window.addEventListener('resize', () => {
 });
 
 let prevTime = performance.now();
+let fpsAccum = 0;
+let fpsFrames = 0;
 function animate(now) {
   requestAnimationFrame(animate);
-  const dt = Math.min(0.05, (now - prevTime) / 1000);
+  const rawDt = Math.max(0.0001, (now - prevTime) / 1000);
+  const dt = Math.min(0.05, rawDt);
   prevTime = now;
   const elapsed = now / 1000;
 
+  if (controls.showFps && fpsCounterEl) {
+    fpsAccum += rawDt;
+    fpsFrames += 1;
+    if (fpsAccum >= 0.35) {
+      const fps = Math.round(fpsFrames / fpsAccum);
+      const ms = Math.round((fpsAccum / fpsFrames) * 1000);
+      fpsCounterEl.textContent = `${fps} FPS • ${ms}ms`;
+      fpsCounterEl.style.color = fps >= 50 ? '#4ade80' : fps >= 30 ? '#fbbf24' : '#f87171';
+      fpsAccum = 0;
+      fpsFrames = 0;
+    }
+  }
+
   if (appState === 'LOBBY') {
     lobby.update(dt, elapsed);
-    renderPass.scene = lobby.scene;
-    renderPass.camera = lobby.camera;
-    composer.render();
+    if (controls.bloom) {
+      renderPass.scene = lobby.scene;
+      renderPass.camera = lobby.camera;
+      composer.render();
+    } else {
+      renderer.render(lobby.scene, lobby.camera);
+    }
   } else if (appState === 'PLAYING') {
     fpsEngine.update(dt, elapsed);
-    renderPass.scene = fpsEngine.scene;
-    renderPass.camera = fpsEngine.camera;
-    composer.render();
+    if (controls.bloom) {
+      renderPass.scene = fpsEngine.scene;
+      renderPass.camera = fpsEngine.camera;
+      composer.render();
+    } else {
+      renderer.render(fpsEngine.scene, fpsEngine.camera);
+    }
   }
 }
 

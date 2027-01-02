@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FRUITS, ARSENAL_WEAPONS } from '../data/fruits.js';
 import { createFruitCharacter, animateFruitCharacter, createFirstPersonViewmodel } from '../models/fruitModels.js';
 import { buildSupermarketMap } from '../world/supermarketMap.js';
+import { mpClient } from '../net/multiplayerClient.js';
 import { sfx } from '../audio/sfx.js';
 
 function circleIntersectsAABB(x, z, r, box) {
@@ -142,16 +143,40 @@ export class FpsEngine {
     this.smoothiePickups = [];
     this.juiceOrbs = [];
     this.bots = [];
+    this.remotePlayers = new Map();
+    this.multiplayer = false;
+    this.botsFill = true;
+    this.netSendTimer = 0;
     this.gameMode = 'ffa';
     this.activeWeapon = ARSENAL_WEAPONS[0];
 
     this.setupLighting();
     this.map = buildSupermarketMap(this.scene);
     this.bindInputs();
+    this.bindNetworkEvents();
   }
 
   setControls(newControls) {
     this.controls = newControls;
+  }
+
+  setGraphicsQuality(cfg) {
+    if (this.sunLight) {
+      const shadowsOn = cfg.shadows !== 'off';
+      this.sunLight.castShadow = shadowsOn;
+      const targetSize = cfg.shadows === 'high' ? 2048 : 1024;
+      if (this.sunLight.shadow.mapSize.width !== targetSize) {
+        this.sunLight.shadow.mapSize.set(targetSize, targetSize);
+        if (this.sunLight.shadow.map) {
+          this.sunLight.shadow.map.dispose();
+          this.sunLight.shadow.map = null;
+        }
+      }
+    }
+    this.map?.setGraphicsQuality({
+      reflections: Boolean(cfg.reflections),
+      caustics: cfg.caustics !== false
+    });
   }
 
   setupLighting() {
@@ -161,9 +186,9 @@ export class FpsEngine {
     const dir = new THREE.DirectionalLight(0xfffbeb, 1.3);
     dir.position.set(18, 30, 18);
     dir.castShadow = true;
-    dir.shadow.mapSize.set(2048, 2048);
-    dir.shadow.radius = 3.5;
-    dir.shadow.bias = -0.0004;
+    dir.shadow.mapSize.set(1024, 1024);
+    dir.shadow.radius = 2.5;
+    dir.shadow.bias = -0.0005;
     dir.shadow.normalBias = 0.025;
     dir.shadow.camera.near = 2;
     dir.shadow.camera.far = 95;
@@ -173,6 +198,7 @@ export class FpsEngine {
     dir.shadow.camera.top = d;
     dir.shadow.camera.bottom = -d;
     this.scene.add(dir);
+    this.sunLight = dir;
 
     const fillDir = new THREE.DirectionalLight(0x93c5fd, 0.45);
     fillDir.position.set(-20, 16, -24);
@@ -186,6 +212,14 @@ export class FpsEngine {
   bindInputs() {
     this._onKeyDown = (e) => {
       if (!this.active) return;
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        if (this.isLocked) {
+          this.refreshScoreboard();
+          this.hud.setScoreboardVisible(true);
+        }
+        return;
+      }
       this.keys.add(e.code);
       if (!this.isLocked || !this.player || this.bulletCam) return;
 
@@ -238,11 +272,17 @@ export class FpsEngine {
       }
     };
     this._onKeyUp = (e) => {
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        this.hud.setScoreboardVisible(false);
+        return;
+      }
       this.keys.delete(e.code);
     };
     this._onMouseMove = (e) => {
       if (!this.active || !this.isLocked || this.bulletCam) return;
-      const scopeScale = 1 - (this.player?.adsBlend || 0) * 0.48;
+      const adsSens = this.controls.adsSens ?? 0.55;
+      const scopeScale = 1 - (this.player?.adsBlend || 0) * (1 - adsSens);
       const sens = 0.0021 * (this.controls.sensitivity || 1.0) * scopeScale;
       this.player.yaw -= e.movementX * sens;
       this.player.pitch = THREE.MathUtils.clamp(
@@ -262,6 +302,9 @@ export class FpsEngine {
       if (e.button === 2) {
         if (this.player.weaponSlot === 'melee') {
           this.swingMelee(true);
+        } else if (this.controls.scopeMode === 'toggle') {
+          this.player.scopeToggled = !this.player.scopeToggled;
+          sfx.scopeToggle(this.player.scopeToggled);
         } else if (!this.scopeHeld) {
           this.scopeHeld = true;
           sfx.scopeToggle(true);
@@ -272,7 +315,7 @@ export class FpsEngine {
       if (e.button === 0) this.mouseDown = false;
       if (e.button === 2 && this.scopeHeld) {
         this.scopeHeld = false;
-        if (this.player && !this.player.scopeToggled && this.player.weaponSlot === 'primary') {
+        if (this.controls.scopeMode !== 'toggle' && this.player && !this.player.scopeToggled && this.player.weaponSlot === 'primary') {
           sfx.scopeToggle(false);
         }
       }
@@ -318,6 +361,9 @@ export class FpsEngine {
     this.active = true;
     this.fruit = fruit;
     this.gameMode = opts.gameMode || 'ffa';
+    this.multiplayer = Boolean(opts.multiplayer);
+    this.botsFill = opts.botsFill !== false;
+    this.netSendTimer = 0;
     const arsenalId = opts.arsenalId || fruit.arsenalId || 'rifle';
     const baseArsenal = ARSENAL_WEAPONS.find((w) => w.id === arsenalId) || ARSENAL_WEAPONS[0];
     this.activeWeapon = {
@@ -347,8 +393,12 @@ export class FpsEngine {
     this.mangoAuraMesh.visible = false;
     this.scene.add(this.mangoAuraMesh);
 
+    const spawnPos = this.multiplayer && mpClient.players.length > 1
+      ? this.map.botSpawnPoints[(mpClient.players.length - 1) % this.map.botSpawnPoints.length].clone().setY(1.72)
+      : this.map.playerSpawn.clone();
+
     this.player = {
-      pos: this.map.playerSpawn.clone(),
+      pos: spawnPos,
       feetY: 0,
       eyeHeight: 1.72,
       velX: 0,
@@ -377,6 +427,7 @@ export class FpsEngine {
       reloading: false,
       reloadTimer: 0,
       kills: 0,
+      deaths: 0,
       headshots: 0,
       killStreak: 0,
       smoothieScore: 0,
@@ -420,21 +471,34 @@ export class FpsEngine {
     this.hud.initFruit(fruit, {
       weaponName: this.activeWeapon.name,
       magSize: this.activeWeapon.magSize,
-      gameMode: this.gameMode
+      gameMode: this.gameMode,
+      multiplayer: this.multiplayer
     });
     this.hud.setVisible(true);
     this.hud.setPauseVisible(true, 'CLICK TO DROP IN');
-    const modeBanner =
-      this.gameMode === 'smoothie'
+    const modeBanner = this.multiplayer
+      ? `🌐 ROOM ${mpClient.roomCode || 'LIVE'} • RMB/[V] Scope • [TAB] Scoreboard • [E] Power`
+      : this.gameMode === 'smoothie'
         ? `🥤 SMOOTHIE KING: Bring Orbs to Blender! • RMB/[V] Scope • [E] Power • [G] Grenade`
         : `🍎 [1] ${this.activeWeapon.short} • RMB/[V] Scope • [E] ${fruit.powerName} • [G] Grenade`;
     this.hud.showBanner(modeBanner, 4200);
 
     const rivals = FRUITS.filter((f) => f.id !== fruit.id);
-    for (let i = 0; i < 6; i++) {
+    const botCount = this.multiplayer ? (this.botsFill ? 4 : 0) : 6;
+    for (let i = 0; i < botCount; i++) {
       const botFruit = rivals[i % rivals.length];
       const spawn = this.map.botSpawnPoints[i % this.map.botSpawnPoints.length];
       this.spawnBot(botFruit, spawn, i);
+    }
+
+    if (this.multiplayer && mpClient.inRoom()) {
+      mpClient.sendLobbyUpdate({
+        fruitId: fruit.id,
+        arsenalId: this.activeWeapon.id,
+        maxHp: fruit.maxHp,
+        inMatch: true
+      });
+      this.syncRemoteRoster(mpClient.players);
     }
 
     this.syncCamera(0);
@@ -444,6 +508,10 @@ export class FpsEngine {
     this.active = false;
     this.mouseDown = false;
     this.keys.clear();
+    this.hud.setScoreboardVisible(false);
+    if (this.multiplayer && mpClient.inRoom()) {
+      mpClient.sendLobbyUpdate({ inMatch: false });
+    }
     if (document.pointerLockElement === this.renderer.domElement) {
       document.exitPointerLock?.();
     }
@@ -471,6 +539,10 @@ export class FpsEngine {
     for (const sp of this.smoothiePickups) this.scene.remove(sp.mesh);
     for (const orb of this.juiceOrbs) this.scene.remove(orb.mesh);
     for (const bot of this.bots) this.scene.remove(bot.group);
+    for (const rp of this.remotePlayers.values()) {
+      if (rp.nameSprite?.material?.map) rp.nameSprite.material.map.dispose();
+      this.scene.remove(rp.group);
+    }
     if (this.mangoAuraMesh) this.scene.remove(this.mangoAuraMesh);
     this.projectiles = [];
     this.tracers = [];
@@ -483,6 +555,484 @@ export class FpsEngine {
     this.smoothiePickups = [];
     this.juiceOrbs = [];
     this.bots = [];
+    this.remotePlayers.clear();
+  }
+
+  createNameplateSprite(label, accentHex = '#38e8ff') {
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgba(9, 15, 32, 0.82)';
+    ctx.fillRect(10, 12, 236, 40);
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(10, 12, 236, 40);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 24px "Segoe UI", Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, 128, 40);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(1.55, 0.39, 1);
+    sprite.position.y = 2.66;
+    return sprite;
+  }
+
+  bindNetworkEvents() {
+    mpClient.on('roster', (data) => {
+      if (!this.active || !this.multiplayer) return;
+      this.syncRemoteRoster(data.players || []);
+      this.refreshScoreboard();
+    });
+
+    mpClient.on('peer_left', ({ id, name }) => {
+      if (!this.active || !this.multiplayer) return;
+      this.removeRemotePlayer(id);
+      if (name) this.hud.pushFeed(`🌐 ${name} left the arena`);
+    });
+
+    mpClient.on('peer_state', (msg) => {
+      if (!this.active || !this.multiplayer || msg.id === mpClient.playerId) return;
+      let rp = this.remotePlayers.get(msg.id);
+      if (!rp) {
+        this.syncRemoteRoster(mpClient.players);
+        rp = this.remotePlayers.get(msg.id);
+      }
+      if (!rp) return;
+
+      if (msg.fruitId && rp.fruit.id !== msg.fruitId) {
+        this.rebuildRemoteModel(rp, msg.fruitId);
+      }
+      rp.targetPos.set(msg.x || 0, 0, msg.z || 0);
+      rp.targetFeetY = msg.feetY || 0;
+      rp.targetYaw = msg.yaw || 0;
+      rp.weaponSlot = msg.weaponSlot || 'primary';
+      rp.crouching = Boolean(msg.crouching);
+      rp.isMoving = Boolean(msg.isMoving);
+      rp.bikeActive = Boolean(msg.bikeActive);
+      rp.invulnTimer = msg.invuln ? 0.35 : 0;
+      rp.megaGrapesTimer = msg.megaGrapes ? 0.35 : 0;
+      rp.grapeArmorPips = msg.grapeArmorPips ?? 8;
+      rp.tomatoMode = msg.tomatoMode || 'power';
+      rp.hp = typeof msg.hp === 'number' ? msg.hp : rp.hp;
+      rp.alive = typeof msg.alive === 'boolean' ? msg.alive : rp.alive;
+      rp.group.visible = rp.alive;
+      if (rp.model?.userData) {
+        const isMelee = rp.weaponSlot === 'melee';
+        if (rp.model.userData.blaster) rp.model.userData.blaster.visible = !isMelee && !rp.bikeActive;
+        if (rp.model.userData.meleePreview) rp.model.userData.meleePreview.visible = isMelee && !rp.bikeActive;
+      }
+    });
+
+    mpClient.on('peer_shoot', (msg) => {
+      if (!this.active || !this.multiplayer || msg.id === mpClient.playerId || !msg.origin || !msg.dir) return;
+      const origin = new THREE.Vector3(msg.origin.x, msg.origin.y, msg.origin.z);
+      const dir = new THREE.Vector3(msg.dir.x, msg.dir.y, msg.dir.z).normalize();
+      const dist = origin.distanceTo(this.player.pos);
+      sfx.botShoot(dist);
+      this.spawnTracer(origin, dir, msg.isCritSqueeze ? 0xfacc15 : 0xfff3a1, 32);
+      this.spawnProjectile(
+        origin,
+        dir,
+        msg.speed || 120,
+        0,
+        msg.color || 0xffde1a,
+        `peer-${msg.id}`,
+        msg.radius || 0.13,
+        false,
+        {
+          kind: msg.kind || 'rifle',
+          gravity: msg.gravity || 0,
+          bounces: msg.bounces || 0,
+          life: msg.life || 1.8
+        }
+      );
+    });
+
+    mpClient.on('peer_power', (msg) => {
+      if (!this.active || !this.multiplayer || msg.id === mpClient.playerId) return;
+      const rp = this.remotePlayers.get(msg.id);
+      if (rp) rp.powerAnimTimer = 0.65;
+      const pPos = msg.pos ? new THREE.Vector3(msg.pos.x, msg.pos.y, msg.pos.z) : rp?.pos?.clone();
+      if (!pPos) return;
+
+      switch (msg.kind) {
+        case 'banana_peel':
+          sfx.peelSlap();
+          this.dropPeelTrap(pPos.x, pPos.z, `peer-${msg.id}`);
+          break;
+        case 'apple_shield':
+          sfx.iphoneFlex();
+          if (rp) rp.invulnTimer = 2.0;
+          this.spawnParticles(pPos.clone().setY(1.3), 0xffffff, 10, 4.5, 0.06);
+          break;
+        case 'mango_aura':
+          sfx.power();
+          this.spawnRingWave(pPos.x, 0.25, pPos.z, 0xff9b26, 7.0);
+          if (Math.hypot(this.player.pos.x - pPos.x, this.player.pos.z - pPos.z) < 7.5) {
+            this.player.mangoSyrupTimer = 2.4;
+            this.player.syrupPullPos = pPos.clone();
+            this.hud.showBanner('🥭 MANGO SYRUP DRAG! Aim pulled!', 1300);
+          }
+          break;
+        case 'avocado_boulder': {
+          const dir = msg.dir ? new THREE.Vector3(msg.dir.x, 0, msg.dir.z).normalize() : new THREE.Vector3(0, 0, 1);
+          const mesh = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(0.66, 1),
+            new THREE.MeshStandardMaterial({ color: 0x6b3e1d, flatShading: true, roughness: 0.45 })
+          );
+          const startPos = pPos.clone().addScaledVector(dir, 1.3);
+          mesh.position.copy(startPos);
+          this.scene.add(mesh);
+          this.boulders.push({ mesh, pos: startPos, dir, speed: 22, velY: 0.8, life: 4.0, fromPlayer: false, peerOwnerId: msg.id, hitIds: new Set() });
+          sfx.boulderRoll();
+          break;
+        }
+        case 'pomegranate_burst':
+          sfx.seedPop();
+          this.spawnRingWave(pPos.x, 0.4, pPos.z, 0xff1e56, 6.0);
+          this.spawnParticles(pPos.clone().setY(1.1), 0xff1e56, 20, 9.5, 0.12);
+          break;
+        case 'orange_spray':
+          sfx.citrusSpritz();
+          this.spawnParticles(pPos.clone().setY(1.2), 0xff8800, 22, 9.5);
+          break;
+        case 'grenade_throw': {
+          sfx.grenadeThrow();
+          const gMesh = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(0.24, 1),
+            new THREE.MeshStandardMaterial({ color: 0xe11d48, emissive: 0xbe123c, emissiveIntensity: 0.75 })
+          );
+          const gp = pPos.clone();
+          gMesh.position.copy(gp);
+          this.scene.add(gMesh);
+          const gv = msg.vel ? new THREE.Vector3(msg.vel.x, msg.vel.y, msg.vel.z) : new THREE.Vector3(0, 4, 8);
+          this.grenades.push({ mesh: gMesh, pos: gp, vel: gv, fuse: 1.15, fromPeerId: msg.id });
+          break;
+        }
+        case 'melee_swing':
+          sfx.meleeSlash(Boolean(msg.extra?.heavy));
+          this.spawnRingWave(pPos.x, 1.1, pPos.z, 0xbef264, 2.8);
+          break;
+      }
+    });
+
+    mpClient.on('damaged', (msg) => {
+      if (!this.active || !this.multiplayer) return;
+      const p = this.player;
+      const attackerFruit = FRUITS.find((f) => f.id === msg.attackerFruitId) || FRUITS[0];
+
+      if (msg.targetId === mpClient.playerId) {
+        if (this.bulletCam || p.invulnTimer > 0) return;
+        if (msg.orangeCitrus) p.orangeDropletTimer = 2.6;
+        p.hp = msg.newHp;
+        this.hud.flashDamageArc();
+        if (msg.isHeadshot) sfx.headshot();
+        else sfx.hit();
+
+        if (msg.killed) {
+          p.hp = p.maxHp;
+          p.ammo = p.magSize;
+          p.killStreak = 0;
+          p.deaths += 1;
+          p.velX = 0;
+          p.velZ = 0;
+          p.bhopChain = 0;
+          p.invulnTimer = 1.4;
+          const sp = this.map.botSpawnPoints[Math.floor(Math.random() * this.map.botSpawnPoints.length)];
+          p.pos.set(sp.x, 1.72, sp.z);
+          p.feetY = 0;
+          p.velY = 0;
+          p.bikeActive = false;
+          p.boulderPendingCooldown = false;
+          if (this.gameMode === 'smoothie') p.carriedOrbs = 0;
+          this.spawnSplatterDecal(p.pos, this.fruit.juiceColor, 1.6);
+          this.hud.pushFeed(`${attackerFruit.emoji} ${msg.attackerName || attackerFruit.name} ▸ ${this.fruit.emoji} YOU`);
+          this.hud.showBanner(`🧃 SPLATTED BY ${msg.attackerName || attackerFruit.name}!`, 2000);
+          mpClient.sendSelfRespawn(false);
+        }
+        return;
+      }
+
+      const rp = this.remotePlayers.get(msg.targetId);
+      if (rp) {
+        rp.hp = msg.newHp;
+        if (msg.killed) {
+          rp.alive = false;
+          rp.group.visible = false;
+          this.spawnParticles(rp.pos.clone().setY(1.4), rp.fruit.juiceColor, 22, 8.5);
+          this.spawnSplatterDecal(rp.pos, rp.fruit.juiceColor, 1.9);
+          if (this.gameMode === 'smoothie') {
+            this.spawnJuiceOrbs(rp.pos, rp.fruit.juiceColor, 2);
+          }
+          if (msg.attackerId === mpClient.playerId) {
+            p.kills += 1;
+            p.killStreak += 1;
+            p.juiceMeter = Math.min(1, p.juiceMeter + 0.22);
+            sfx.setJuiceIntensity(p.juiceMeter);
+            p.hp = Math.min(p.maxHp, p.hp + 15);
+            sfx.juiceKill(p.killStreak);
+            if (msg.isHeadshot || msg.sourceLabel) {
+              this.spawnSmoothiePickup(rp.pos, rp.fruit.juiceColor);
+            }
+          }
+          const tag = msg.isHeadshot ? '🎯 HEADSHOT' : msg.sourceLabel;
+          this.hud.pushFeed(
+            `${attackerFruit.emoji} ${msg.attackerName} ▸ ${rp.fruit.emoji} ${rp.name}${tag ? ` [${tag}]` : ''}`
+          );
+        }
+      }
+    });
+
+    mpClient.on('peer_respawn', (msg) => {
+      if (!this.active || !this.multiplayer) return;
+      const rp = this.remotePlayers.get(msg.id);
+      if (rp) {
+        rp.hp = msg.hp ?? rp.maxHp;
+        rp.alive = true;
+        if (msg.spawn) {
+          rp.pos.set(msg.spawn.x, 0, msg.spawn.z);
+          rp.targetPos.copy(rp.pos);
+        }
+        rp.group.visible = true;
+      }
+    });
+
+    mpClient.on('orbs_banked', (msg) => {
+      if (!this.active || !this.multiplayer || msg.id === mpClient.playerId) return;
+      const f = FRUITS.find((x) => x.id === msg.fruitId) || FRUITS[0];
+      this.spawnRingWave(0, 0.45, 0, 0x38e8ff, 4.6);
+      this.hud.pushFeed(`🥤 ${f.emoji} ${msg.name} BLENDED x${msg.count} ORBS (+${msg.pts})`);
+    });
+  }
+
+  rebuildRemoteModel(rp, newFruitId) {
+    const fruitObj = FRUITS.find((f) => f.id === newFruitId) || FRUITS[0];
+    rp.fruit = fruitObj;
+    rp.maxHp = fruitObj.maxHp;
+    if (rp.model) rp.group.remove(rp.model);
+    rp.model = createFruitCharacter(fruitObj.id, {
+      includeBlaster: true,
+      weaponType: fruitObj.weaponType,
+      meleeStyle: fruitObj.meleeStyle
+    });
+    rp.group.add(rp.model);
+  }
+
+  syncRemoteRoster(rosterList = []) {
+    const seen = new Set();
+    for (const pl of rosterList) {
+      if (pl.id === mpClient.playerId || !pl.inMatch) continue;
+      seen.add(pl.id);
+      if (!this.remotePlayers.has(pl.id)) {
+        const fObj = FRUITS.find((f) => f.id === pl.fruitId) || FRUITS[0];
+        const group = new THREE.Group();
+        const model = createFruitCharacter(fObj.id, {
+          includeBlaster: true,
+          weaponType: fObj.weaponType,
+          meleeStyle: fObj.meleeStyle
+        });
+        group.add(model);
+
+        const hpBg = new THREE.Mesh(
+          new THREE.PlaneGeometry(1.1, 0.14),
+          new THREE.MeshBasicMaterial({ color: 0x0f172a, side: THREE.DoubleSide })
+        );
+        hpBg.position.y = 2.34;
+        const hpFill = new THREE.Mesh(
+          new THREE.PlaneGeometry(1.04, 0.09),
+          new THREE.MeshBasicMaterial({ color: 0xff4655, side: THREE.DoubleSide })
+        );
+        hpFill.position.set(0, 2.34, 0.01);
+        const nameSprite = this.createNameplateSprite(`${fObj.emoji} ${pl.name}`, fObj.color);
+        group.add(hpBg, hpFill, nameSprite);
+
+        group.position.set(0, 0, 12);
+        this.scene.add(group);
+
+        this.remotePlayers.set(pl.id, {
+          id: pl.id,
+          isRemote: true,
+          name: pl.name,
+          fruit: fObj,
+          group,
+          model,
+          hpBg,
+          hpFill,
+          nameSprite,
+          pos: new THREE.Vector3(0, 0, 12),
+          targetPos: new THREE.Vector3(0, 0, 12),
+          targetFeetY: 0,
+          yaw: 0,
+          targetYaw: 0,
+          hp: pl.hp ?? fObj.maxHp,
+          maxHp: pl.maxHp ?? fObj.maxHp,
+          alive: pl.alive !== false,
+          weaponSlot: 'primary',
+          crouching: false,
+          isMoving: false,
+          bikeActive: false,
+          invulnTimer: 0,
+          megaGrapesTimer: 0,
+          grapeArmorPips: 8,
+          tomatoMode: 'power',
+          powerAnimTimer: 0
+        });
+      }
+    }
+
+    for (const [id] of this.remotePlayers) {
+      if (!seen.has(id)) {
+        this.removeRemotePlayer(id);
+      }
+    }
+  }
+
+  removeRemotePlayer(id) {
+    const rp = this.remotePlayers.get(id);
+    if (!rp) return;
+    if (rp.nameSprite?.material?.map) rp.nameSprite.material.map.dispose();
+    this.scene.remove(rp.group);
+    this.remotePlayers.delete(id);
+  }
+
+  updateRemotePlayers(dt, elapsed) {
+    for (const rp of this.remotePlayers.values()) {
+      rp.invulnTimer = Math.max(0, rp.invulnTimer - dt);
+      rp.megaGrapesTimer = Math.max(0, rp.megaGrapesTimer - dt);
+      rp.powerAnimTimer = Math.max(0, rp.powerAnimTimer - dt);
+      if (!rp.alive) {
+        rp.group.visible = false;
+        continue;
+      }
+      rp.group.visible = true;
+      rp.pos.lerp(rp.targetPos, Math.min(1, dt * 15));
+      const curY = THREE.MathUtils.lerp(rp.group.position.y, rp.targetFeetY, Math.min(1, dt * 15));
+
+      let yawDiff = rp.targetYaw - rp.yaw;
+      while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+      while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+      rp.yaw += yawDiff * Math.min(1, dt * 15);
+
+      rp.group.position.set(rp.pos.x, curY, rp.pos.z);
+      rp.model.rotation.y = rp.yaw + Math.PI;
+      rp.model.scale.y = THREE.MathUtils.lerp(rp.model.scale.y, rp.crouching ? 0.72 : 1.0, Math.min(1, dt * 14));
+
+      const hideTag = rp.fruit.id === 'tomato' && rp.tomatoMode === 'stealth';
+      rp.nameSprite.visible = !hideTag;
+      rp.hpBg.visible = !hideTag;
+      rp.hpFill.visible = !hideTag;
+
+      const hpRatio = Math.max(0.01, rp.hp / rp.maxHp);
+      rp.hpFill.scale.x = hpRatio;
+      rp.hpFill.position.x = -(1 - hpRatio) * 0.52;
+      rp.hpBg.lookAt(this.camera.position);
+      rp.hpFill.lookAt(this.camera.position);
+
+      animateFruitCharacter(rp.model, elapsed, {
+        isMoving: rp.isMoving,
+        shieldActive: rp.invulnTimer > 0,
+        powerCasting: rp.powerAnimTimer > 0,
+        megaGrapes: rp.megaGrapesTimer > 0,
+        grapeArmorVisibleCount: rp.grapeArmorPips,
+        tomatoMode: rp.tomatoMode,
+        bikeActive: rp.bikeActive
+      });
+    }
+  }
+
+  getCombatTargets() {
+    const targets = [];
+    for (const bot of this.bots) {
+      if (bot.alive) targets.push(bot);
+    }
+    for (const rp of this.remotePlayers.values()) {
+      if (rp.alive) targets.push(rp);
+    }
+    return targets;
+  }
+
+  applyTargetHit(target, amount, sourceLabel = '', isHeadshot = false, hitOrigin = null, hitPos = null) {
+    if (!target || !target.alive) return;
+    if (target.isRemote) {
+      if (target.invulnTimer > 0) {
+        this.spawnParticles(target.pos.clone().setY(1.4), 0xffffff, 5, 4, 0.06);
+        return;
+      }
+      this.hud.flashHitmarker(isHeadshot);
+      if (isHeadshot) {
+        sfx.headshot();
+        this.player.headshots += 1;
+        this.hud.showBanner(`🎯 HEADSHOT ON ${target.name}!`, 1100);
+        if (hitOrigin && this.controls.bulletCamEnabled !== false && !this.bulletCam && this.bulletCamCooldown <= 0) {
+          this.startBulletCam(target, hitOrigin, hitPos || target.pos.clone().setY(1.74), false);
+        }
+      } else {
+        sfx.hit();
+      }
+      mpClient.sendHit({
+        targetId: target.id,
+        damage: amount,
+        sourceLabel,
+        isHeadshot,
+        orangeCitrus: this.fruit.id === 'orange' || this.activeWeapon.id === 'citrus'
+      });
+      return;
+    }
+    this.damageBot(target, amount, sourceLabel, isHeadshot, hitOrigin, hitPos);
+  }
+
+  refreshScoreboard() {
+    const p = this.player;
+    if (!p) return;
+    const rows = [];
+    if (this.multiplayer && mpClient.players.length > 0) {
+      for (const pl of mpClient.players) {
+        const fObj = FRUITS.find((f) => f.id === pl.fruitId) || FRUITS[0];
+        const isMe = pl.id === mpClient.playerId;
+        rows.push({
+          emoji: fObj.emoji,
+          name: pl.name,
+          kills: isMe ? p.kills : pl.kills || 0,
+          deaths: isMe ? p.deaths : pl.deaths || 0,
+          score: isMe ? (this.gameMode === 'smoothie' ? p.smoothieScore : p.kills) : pl.score || 0,
+          ping: isMe ? mpClient.pingMs : pl.ping || 0,
+          isMe,
+          isBot: false
+        });
+      }
+    } else {
+      rows.push({
+        emoji: this.fruit.emoji,
+        name: 'YOU',
+        kills: p.kills,
+        deaths: p.deaths || 0,
+        score: this.gameMode === 'smoothie' ? p.smoothieScore : p.kills,
+        ping: 0,
+        isMe: true,
+        isBot: false
+      });
+    }
+    for (const bot of this.bots) {
+      rows.push({
+        emoji: bot.fruit.emoji,
+        name: bot.fruit.name,
+        kills: bot.kills || 0,
+        deaths: bot.deaths || 0,
+        score: bot.kills || 0,
+        isMe: false,
+        isBot: true
+      });
+    }
+    this.hud.renderScoreboard({
+      roomCode: this.multiplayer ? mpClient.roomCode : '',
+      gameMode: this.gameMode,
+      rows
+    });
   }
 
   spawnBot(botFruit, spawnVec, idx) {
@@ -577,16 +1127,23 @@ export class FpsEngine {
       const cloudRad = heavy ? 3.5 : 2.75;
       this.spawnRingWave(cloudPos.x, cloudPos.y, cloudPos.z, 0xbef264, cloudRad);
       this.spawnParticles(cloudPos, 0xbef264, heavy ? 16 : 10, 5.2, 0.12);
-      for (const bot of this.bots) {
-        if (!bot.alive) continue;
-        if (Math.hypot(bot.pos.x - cloudPos.x, bot.pos.z - cloudPos.z) <= cloudRad) {
-          bot.seducedTimer = Math.max(bot.seducedTimer, heavy ? 2.2 : 1.4);
-          bot.blindTimer = Math.max(bot.blindTimer, 1.1);
-          const push = new THREE.Vector3(bot.pos.x - p.pos.x, 0, bot.pos.z - p.pos.z).normalize();
-          bot.pos.addScaledVector(push, heavy ? 2.4 : 1.2);
-          bot.lastHitByPlayer = 4.0;
+      for (const target of this.getCombatTargets()) {
+        if (Math.hypot(target.pos.x - cloudPos.x, target.pos.z - cloudPos.z) <= cloudRad) {
+          if (target.isRemote) {
+            this.applyTargetHit(target, heavy ? 28 : 16, 'Durian Cloud', false);
+          } else {
+            target.seducedTimer = Math.max(target.seducedTimer, heavy ? 2.2 : 1.4);
+            target.blindTimer = Math.max(target.blindTimer, 1.1);
+            const push = new THREE.Vector3(target.pos.x - p.pos.x, 0, target.pos.z - p.pos.z).normalize();
+            target.pos.addScaledVector(push, heavy ? 2.4 : 1.2);
+            target.lastHitByPlayer = 4.0;
+          }
         }
       }
+    }
+
+    if (this.multiplayer) {
+      mpClient.sendPower({ kind: 'melee_swing', pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z }, extra: { heavy } });
     }
 
     // Also allow melee slicing Banana peels off the floor!
@@ -599,28 +1156,27 @@ export class FpsEngine {
       }
     }
 
-    let bestBot = null;
+    let bestTarget = null;
     let bestDist = Infinity;
-    for (const bot of this.bots) {
-      if (!bot.alive) continue;
-      const toBot = new THREE.Vector3(bot.pos.x - p.pos.x, 1.3 - p.pos.y, bot.pos.z - p.pos.z);
+    for (const target of this.getCombatTargets()) {
+      const toBot = new THREE.Vector3(target.pos.x - p.pos.x, 1.3 - p.pos.y, target.pos.z - p.pos.z);
       const dist = toBot.length();
       if (dist <= reach && dist < bestDist) {
         const dot = toBot.normalize().dot(forward);
         if (dot > 0.42) {
           bestDist = dist;
-          bestBot = bot;
+          bestTarget = target;
         }
       }
     }
 
-    if (bestBot) {
+    if (bestTarget) {
       const hitY = p.pos.y + forward.y * bestDist;
       const isHeadshot = hitY >= 1.48;
       sfx.meleeHit();
-      this.spawnParticles(bestBot.pos.clone().setY(1.4), bestBot.fruit.juiceColor, 12, 6);
-      this.spawnSplatterDecal(bestBot.pos, bestBot.fruit.juiceColor, 0.95);
-      this.damageBot(bestBot, baseDmg, heavy ? 'Durian Heavy' : 'Durian Flail', isHeadshot);
+      this.spawnParticles(bestTarget.pos.clone().setY(1.4), bestTarget.fruit.juiceColor, 12, 6);
+      this.spawnSplatterDecal(bestTarget.pos, bestTarget.fruit.juiceColor, 0.95);
+      this.applyTargetHit(bestTarget, baseDmg, heavy ? 'Durian Heavy' : 'Durian Flail', isHeadshot);
     }
   }
 
@@ -668,6 +1224,13 @@ export class FpsEngine {
       vel,
       fuse: 1.15
     });
+    if (this.multiplayer) {
+      mpClient.sendPower({
+        kind: 'grenade_throw',
+        pos: { x: origin.x, y: origin.y, z: origin.z },
+        vel: { x: vel.x, y: vel.y, z: vel.z }
+      });
+    }
     this.hud.showBanner('💣 POMEGRANATE CLUSTER GRENADE THROWN!', 1500);
   }
 
@@ -690,6 +1253,7 @@ export class FpsEngine {
         p.cooldown = f.powerCooldown;
         sfx.peelSlap();
         this.dropPeelTrap(p.pos.x, p.pos.z, 'player');
+        if (this.multiplayer) mpClient.sendPower({ kind: 'banana_peel', pos: { x: p.pos.x, y: p.feetY, z: p.pos.z } });
         this.hud.showBanner('🍌 Peel Trap dropped! Step on it to boost or bait rivals!');
         break;
       }
@@ -699,6 +1263,7 @@ export class FpsEngine {
         p.powerAnimTimer = 2.0;
         p.powerFovPunch = -3.5;
         sfx.iphoneFlex();
+        if (this.multiplayer) mpClient.sendPower({ kind: 'apple_shield', pos: { x: p.pos.x, y: p.pos.y, z: p.pos.z } });
         this.spawnParticles(p.pos.clone().add(new THREE.Vector3(0, -0.1, 0)), 0xffffff, 12, 5, 0.06);
         this.hud.showBanner('📱 iPHONE FLEX! Invulnerable 2.0s (cannot shoot while posing)');
         break;
@@ -709,6 +1274,7 @@ export class FpsEngine {
         p.powerAnimTimer = 0.85;
         p.powerFovPunch = 4.0;
         sfx.power();
+        if (this.multiplayer) mpClient.sendPower({ kind: 'mango_aura', pos: { x: p.pos.x, y: p.feetY, z: p.pos.z } });
         this.spawnRingWave(p.pos.x, 0.25, p.pos.z, 0xff9b26, 7.0);
         this.spawnParticles(p.pos.clone().setY(1.2), 0xff4d6d, 18, 6.5, 0.11);
         this.hud.showBanner('🥭 SWEET SEDUCTION AURA! Enemies slowed & pulled for 3.5s!');
@@ -743,17 +1309,18 @@ export class FpsEngine {
         p.powerFovPunch = 6.5;
         sfx.seedPop();
         sfx.triggerCombatIntensity();
-        // 360-degree panic button knocking back close-range attackers + firing ruby seeds all around
+        if (this.multiplayer) mpClient.sendPower({ kind: 'pomegranate_burst', pos: { x: p.pos.x, y: p.feetY, z: p.pos.z } });
         this.spawnRingWave(p.pos.x, p.feetY + 0.45, p.pos.z, 0xff1e56, 6.0);
-        for (const bot of this.bots) {
-          if (!bot.alive) continue;
-          const push = new THREE.Vector3(bot.pos.x - p.pos.x, 0, bot.pos.z - p.pos.z);
+        for (const target of this.getCombatTargets()) {
+          const push = new THREE.Vector3(target.pos.x - p.pos.x, 0, target.pos.z - p.pos.z);
           const d = push.length();
           if (d < 6.2) {
             push.normalize();
-            bot.pos.addScaledVector(push, 4.2);
-            bot.lastHitByPlayer = 4.0;
-            this.damageBot(bot, 34, 'Seed Panic Burst');
+            if (!target.isRemote) {
+              target.pos.addScaledVector(push, 4.2);
+              target.lastHitByPlayer = 4.0;
+            }
+            this.applyTargetHit(target, 34, 'Seed Panic Burst');
           }
         }
         for (let i = 0; i < 24; i++) {
@@ -776,6 +1343,7 @@ export class FpsEngine {
         p.powerAnimTimer = 0.7;
         p.powerFovPunch = -5.0;
         sfx.power();
+        if (this.multiplayer) mpClient.sendPower({ kind: 'grapes_cluster', pos: { x: p.pos.x, y: p.feetY, z: p.pos.z } });
         this.spawnRingWave(p.pos.x, 0.25, p.pos.z, 0x8b5cf6, 4.5);
         this.spawnParticles(p.pos.clone().setY(1.2), 0x8b5cf6, 16, 6, 0.14);
         this.hud.showBanner('🍇 MEGA CLUSTER! 55% Damage Reduction for 4s!');
@@ -787,6 +1355,13 @@ export class FpsEngine {
         p.powerFovPunch = 3.5;
         sfx.citrusSpritz();
         const forward = new THREE.Vector3(-Math.sin(p.yaw), 0, -Math.cos(p.yaw)).normalize();
+        if (this.multiplayer) {
+          mpClient.sendPower({
+            kind: 'orange_spray',
+            pos: { x: p.pos.x, y: p.feetY, z: p.pos.z },
+            dir: { x: forward.x, y: 0, z: forward.z }
+          });
+        }
         this.spawnParticles(
           p.pos.clone().addScaledVector(forward, 2.0).setY(1.2),
           0xff8800,
@@ -794,15 +1369,18 @@ export class FpsEngine {
           9.5
         );
         let hitCount = 0;
-        for (const bot of this.bots) {
-          if (!bot.alive) continue;
-          const toBot = bot.pos.clone().sub(p.pos);
-          toBot.y = 0;
-          const dist = toBot.length();
-          if (dist <= 8.5 && toBot.normalize().dot(forward) > 0.35) {
-            bot.blindTimer = 2.0;
-            bot.dotTimer = 2.5;
-            bot.dotTickTimer = 0.5;
+        for (const target of this.getCombatTargets()) {
+          const toTarget = target.pos.clone().sub(p.pos);
+          toTarget.y = 0;
+          const dist = toTarget.length();
+          if (dist <= 8.5 && toTarget.normalize().dot(forward) > 0.35) {
+            if (target.isRemote) {
+              this.applyTargetHit(target, 22, '🍊 Citrus Mist');
+            } else {
+              target.blindTimer = 2.0;
+              target.dotTimer = 2.5;
+              target.dotTickTimer = 0.5;
+            }
             hitCount++;
           }
         }
@@ -846,6 +1424,13 @@ export class FpsEngine {
       hitIds: new Set()
     });
     sfx.boulderRoll();
+    if (this.multiplayer) {
+      mpClient.sendPower({
+        kind: 'avocado_boulder',
+        pos: { x: startPos.x, y: startPos.y, z: startPos.z },
+        dir: { x: dir.x, y: 0, z: dir.z }
+      });
+    }
     this.hud.showBanner(manual ? '🪨 SEED BOULDER LAUNCHED!' : '🪨 Seed Boulder rolling forward!');
   }
 
@@ -1091,7 +1676,23 @@ export class FpsEngine {
     this.spawnProjectile(origin, dir, this.activeWeapon.projectileSpeed, dmg, projColor, 'player', radius, false, projOpts);
     this.spawnTracer(origin, dir, isCritSqueeze ? 0xfacc15 : 0xfff3a1);
 
-    if (p.ammo === 0) {
+    if (this.multiplayer) {
+      mpClient.sendShoot({
+        arsenalId: wid,
+        origin: { x: origin.x, y: origin.y, z: origin.z },
+        dir: { x: dir.x, y: dir.y, z: dir.z },
+        speed: this.activeWeapon.projectileSpeed,
+        color: projColor,
+        kind: wid,
+        gravity: projOpts.gravity,
+        bounces: projOpts.bounces,
+        life: projOpts.life,
+        radius,
+        isCritSqueeze
+      });
+    }
+
+    if (p.ammo === 0 && this.controls.autoReload !== false) {
       this.startReload();
     }
   }
@@ -1200,7 +1801,7 @@ export class FpsEngine {
     }
 
     // Trigger exaggerated slow-mo closeup bullet-cam on headshot!
-    if (isHeadshot && hitOrigin && !this.bulletCam && this.bulletCamCooldown <= 0) {
+    if (isHeadshot && hitOrigin && this.controls.bulletCamEnabled !== false && !this.bulletCam && this.bulletCamCooldown <= 0) {
       this.startBulletCam(bot, hitOrigin, hitPos || bot.pos.clone().setY(1.74), killed);
     } else if (killed) {
       bot.group.visible = false;
@@ -1321,7 +1922,7 @@ export class FpsEngine {
     this.bulletCam = null;
     this.hud.setBulletCamActive(false);
     if (this.viewmodel) this.viewmodel.visible = true;
-    this.camera.fov = 75;
+    this.camera.fov = this.controls.fov || 75;
     this.camera.updateProjectionMatrix();
   }
 
@@ -1350,6 +1951,7 @@ export class FpsEngine {
       p.hp = p.maxHp;
       p.ammo = p.magSize;
       p.killStreak = 0;
+      p.deaths += 1;
       p.velX = 0;
       p.velZ = 0;
       p.bhopChain = 0;
@@ -1359,6 +1961,8 @@ export class FpsEngine {
       p.yaw = 0;
       p.bikeActive = false;
       p.boulderPendingCooldown = false;
+      if (this.gameMode === 'smoothie') p.carriedOrbs = 0;
+      if (this.multiplayer) mpClient.sendSelfRespawn(true);
       this.spawnSplatterDecal(p.pos, this.fruit.juiceColor, 1.6);
       this.hud.pushFeed(`${attackerFruit.emoji} ${attackerFruit.name} ▸ ${this.fruit.emoji} YOU`);
       this.hud.showBanner('🧃 SPLATTED! Respawned in Produce Aisle 1!', 2200);
@@ -1370,6 +1974,39 @@ export class FpsEngine {
 
     this.map.updateEffects(elapsed);
     this.bulletCamCooldown = Math.max(0, this.bulletCamCooldown - dt);
+
+    if (this.multiplayer) {
+      const netDt = this.bulletCam ? dt * 0.12 : dt;
+      this.updateRemotePlayers(netDt, elapsed);
+      this.netSendTimer -= dt;
+      if (this.netSendTimer <= 0 && this.player && mpClient.inRoom()) {
+        this.netSendTimer = 0.05;
+        const p = this.player;
+        mpClient.sendState({
+          fruitId: this.fruit.id,
+          arsenalId: this.activeWeapon.id,
+          x: p.pos.x,
+          y: p.pos.y,
+          feetY: p.feetY,
+          z: p.pos.z,
+          yaw: p.yaw,
+          pitch: p.pitch,
+          weaponSlot: p.weaponSlot,
+          crouching: p.crouching,
+          sprinting: p.sprinting,
+          sliding: p.slideTimer > 0,
+          isMoving: p.isMoving,
+          bikeActive: p.bikeActive,
+          invuln: p.invulnTimer > 0,
+          megaGrapes: p.megaGrapesTimer > 0,
+          grapeArmorPips: p.grapeArmorPips,
+          tomatoMode: p.tomatoMode,
+          hp: p.hp,
+          alive: true,
+          carriedOrbs: p.carriedOrbs
+        });
+      }
+    }
 
     if (this.isLocked) {
       if (this.bulletCam) {
@@ -1689,6 +2326,7 @@ export class FpsEngine {
       p.smoothieScore += pts;
       p.carriedOrbs = 0;
       p.juiceMeter = Math.min(1, p.juiceMeter + 0.32);
+      if (this.multiplayer) mpClient.sendBankOrbs(banked);
       sfx.juiceKill(2);
       sfx.setJuiceIntensity(p.juiceMeter);
       this.spawnRingWave(pit.x, 0.45, pit.z, 0x38e8ff, 4.6);
@@ -1706,8 +2344,9 @@ export class FpsEngine {
       (this.scopeHeld || p.scopeToggled);
     p.adsBlend = THREE.MathUtils.lerp(p.adsBlend || 0, wantsScope ? 1 : 0, Math.min(1, dt * 16));
 
+    const baseFov = this.controls.fov || 75;
     const speedNorm = Math.max(0, (Math.hypot(p.velX, p.velZ) - this.fruit.moveSpeed) / this.fruit.moveSpeed);
-    const hipFov = 75 + Math.min(11, speedNorm * 10) + p.powerFovPunch;
+    const hipFov = baseFov + Math.min(11, speedNorm * 10) + p.powerFovPunch;
     const scopeFov = this.activeWeapon?.scopeFov || 36;
     const targetFov = THREE.MathUtils.lerp(hipFov, scopeFov, p.adsBlend);
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
@@ -1775,7 +2414,12 @@ export class FpsEngine {
       const botEye = bot.pos.clone().setY(1.65);
       const seesPlayer = dist < detectRange && hasLineOfSight(botEye, playerEye, this.map.colliders);
 
-      let speed = bot.fruit.moveSpeed * 0.58;
+      const diff = this.controls.botDifficulty || 'normal';
+      const diffSpeedMult = diff === 'chill' ? 0.78 : diff === 'cracked' ? 1.3 : 1.0;
+      const diffRateMult = diff === 'chill' ? 1.3 : diff === 'cracked' ? 0.68 : 1.0;
+      const diffDmg = diff === 'chill' ? 7 : diff === 'cracked' ? 13 : 10;
+
+      let speed = bot.fruit.moveSpeed * 0.58 * diffSpeedMult;
       if (bot.speedBoostTimer > 0) speed *= 1.45;
       if (bot.seducedTimer > 0) speed *= 0.45;
       if (bot.megaGrapesTimer > 0) speed *= 0.78;
@@ -1810,14 +2454,14 @@ export class FpsEngine {
 
           bot.fireTimer -= dt;
           if (bot.fireTimer <= 0 && !(bot.fruit.id === 'apple' && bot.invulnTimer > 0)) {
-            bot.fireTimer = 0.85 + Math.random() * 0.7;
+            bot.fireTimer = (0.85 + Math.random() * 0.7) * diffRateMult;
             const aim = new THREE.Vector3().subVectors(playerEye, botEye).normalize();
-            const inaccuracy = bot.blindTimer > 0 ? 0.38 : 0.08;
+            const inaccuracy = bot.blindTimer > 0 ? 0.38 : diff === 'cracked' ? 0.045 : 0.08;
             aim.x += (Math.random() - 0.5) * inaccuracy;
             aim.y += (Math.random() - 0.5) * (inaccuracy * 0.6);
             aim.z += (Math.random() - 0.5) * inaccuracy;
             aim.normalize();
-            this.spawnProjectile(botEye, aim, 120, 10, bot.fruit.juiceColor, `bot-${bot.id}`);
+            this.spawnProjectile(botEye, aim, 120, diffDmg, bot.fruit.juiceColor, `bot-${bot.id}`);
             sfx.botShoot(dist);
           }
 
@@ -2031,62 +2675,67 @@ export class FpsEngine {
       }
 
       if (proj.owner === 'player') {
-        let bestBot = null;
-        let bestBotT = maxHitT;
+        let bestTarget = null;
+        let bestTargetT = maxHitT;
         let bestHitPos = null;
         let bestHeadshot = false;
 
-        for (const bot of this.bots) {
-          if (!bot.alive || proj.hitBots.has(bot.id)) continue;
-          const headCenter = new THREE.Vector3(bot.pos.x, 1.74, bot.pos.z);
+        for (const target of this.getCombatTargets()) {
+          if (proj.hitBots.has(target.id)) continue;
+          const feetY = target.isRemote ? target.group.position.y : 0;
+          const crouchOffset = target.isRemote && target.crouching ? 0.48 : 0;
+          const headCenter = new THREE.Vector3(target.pos.x, feetY + 1.74 - crouchOffset, target.pos.z);
           const headCheck = distSqPointToSegment(headCenter, prevPos, proj.pos);
-          if (headCheck.t <= bestBotT && headCheck.distSq < 0.27) {
-            bestBot = bot;
-            bestBotT = headCheck.t;
+          if (headCheck.t <= bestTargetT && headCheck.distSq < 0.27) {
+            bestTarget = target;
+            bestTargetT = headCheck.t;
             bestHitPos = headCheck.closest;
             bestHeadshot = true;
             continue;
           }
-          const torsoCenter = new THREE.Vector3(bot.pos.x, 1.05, bot.pos.z);
+          const torsoCenter = new THREE.Vector3(target.pos.x, feetY + 1.05 - crouchOffset * 0.5, target.pos.z);
           const torsoCheck = distSqPointToSegment(torsoCenter, prevPos, proj.pos);
-          const hitRadius = bot.megaGrapesTimer > 0 ? 0.96 : 0.68;
+          const hitRadius = target.megaGrapesTimer > 0 ? 0.96 : 0.68;
           if (
-            torsoCheck.t <= bestBotT &&
+            torsoCheck.t <= bestTargetT &&
             torsoCheck.distSq < hitRadius * hitRadius &&
-            torsoCheck.closest.y >= 0.08 &&
-            torsoCheck.closest.y <= 2.25
+            torsoCheck.closest.y >= feetY + 0.08 &&
+            torsoCheck.closest.y <= feetY + 2.25
           ) {
-            bestBot = bot;
-            bestBotT = torsoCheck.t;
+            bestTarget = target;
+            bestTargetT = torsoCheck.t;
             bestHitPos = torsoCheck.closest;
-            bestHeadshot = torsoCheck.closest.y >= 1.48;
+            bestHeadshot = torsoCheck.closest.y >= feetY + 1.48 - crouchOffset;
           }
         }
 
-        if (bestBot) {
+        if (bestTarget) {
           let dmg = proj.damage;
           if (proj.hasFalloff) {
             const travel = bestHitPos.distanceTo(proj.origin);
             const t = THREE.MathUtils.clamp((travel - 6) / 12, 0, 1);
             dmg = Math.round(THREE.MathUtils.lerp(proj.damage, 5, t));
           }
-          if (proj.kind === 'citrus') {
-            bestBot.blindTimer = Math.max(bestBot.blindTimer, 2.2);
-            bestBot.dotTimer = Math.max(bestBot.dotTimer, 2.5);
-            bestBot.dotTickTimer = 0.45;
-          } else if (proj.kind === 'puree') {
-            bestBot.seducedTimer = Math.max(bestBot.seducedTimer, 2.5);
-          } else if (proj.kind === 'watermelon') {
+          if (!bestTarget.isRemote) {
+            if (proj.kind === 'citrus') {
+              bestTarget.blindTimer = Math.max(bestTarget.blindTimer, 2.2);
+              bestTarget.dotTimer = Math.max(bestTarget.dotTimer, 2.5);
+              bestTarget.dotTickTimer = 0.45;
+            } else if (proj.kind === 'puree') {
+              bestTarget.seducedTimer = Math.max(bestTarget.seducedTimer, 2.5);
+            }
+          }
+          if (proj.kind === 'watermelon') {
             this.shatterWatermelon(bestHitPos, proj.origin, proj.isCritSqueeze);
           }
 
-          this.spawnParticles(bestHitPos, bestHeadshot ? 0xfff3a1 : bestBot.fruit.juiceColor, bestHeadshot ? 12 : 7, 5.5);
-          this.spawnSplatterDecal(bestBot.pos, bestBot.fruit.juiceColor, 0.72);
-          this.damageBot(bestBot, dmg, proj.sourceLabel, bestHeadshot, proj.origin, bestHitPos);
+          this.spawnParticles(bestHitPos, bestHeadshot ? 0xfff3a1 : bestTarget.fruit.juiceColor, bestHeadshot ? 12 : 7, 5.5);
+          this.spawnSplatterDecal(bestTarget.pos, bestTarget.fruit.juiceColor, 0.72);
+          this.applyTargetHit(bestTarget, dmg, proj.sourceLabel, bestHeadshot, proj.origin, bestHitPos);
 
           hitSurface = false;
           if (proj.kind === 'boomerang') {
-            proj.hitBots.add(bestBot.id);
+            proj.hitBots.add(bestTarget.id);
           } else {
             remove = true;
           }
@@ -2194,8 +2843,8 @@ export class FpsEngine {
       }
 
       let nearBot = false;
-      for (const bot of this.bots) {
-        if (bot.alive && Math.hypot(bot.pos.x - g.pos.x, bot.pos.z - g.pos.z) < 1.3 && g.pos.y < 2.2) {
+      for (const target of this.getCombatTargets()) {
+        if (Math.hypot(target.pos.x - g.pos.x, target.pos.z - g.pos.z) < 1.3 && g.pos.y < 2.2) {
           nearBot = true;
           break;
         }
@@ -2206,6 +2855,7 @@ export class FpsEngine {
         this.spawnRingWave(g.pos.x, 0.35, g.pos.z, 0xe11d48, 5.2);
         this.spawnParticles(g.pos, 0xe11d48, 18, 8.5, 0.14);
         this.spawnSplatterDecal(g.pos, 0xe11d48, 1.4);
+        const ownerTag = g.fromPeerId ? `peer-${g.fromPeerId}` : 'player';
         for (let k = 0; k < 16; k++) {
           const a = (k / 16) * Math.PI * 2 + Math.random() * 0.35;
           const arilDir = new THREE.Vector3(Math.cos(a), 0.35 + Math.random() * 0.4, Math.sin(a)).normalize();
@@ -2213,9 +2863,9 @@ export class FpsEngine {
             g.pos.clone().setY(Math.max(0.45, g.pos.y)),
             arilDir,
             16 + Math.random() * 8,
-            22,
+            ownerTag === 'player' ? 22 : 0,
             0xff1e56,
-            'player',
+            ownerTag,
             0.13,
             false,
             { kind: 'aril', gravity: 15, bounces: 2, life: 1.55, sourceLabel: '💣 Aril Cluster' }
@@ -2232,11 +2882,10 @@ export class FpsEngine {
       m.life -= dt;
       m.mesh.scale.setScalar(1 + Math.sin(m.life * 8) * 0.14);
       let exploded = m.life <= 0;
-      for (const bot of this.bots) {
-        if (!bot.alive) continue;
-        if (Math.hypot(bot.pos.x - m.pos.x, bot.pos.z - m.pos.z) < 2.2) {
-          bot.seducedTimer = Math.max(bot.seducedTimer, 2.8);
-          this.damageBot(bot, 32, '🍯 Sticky Mine');
+      for (const target of this.getCombatTargets()) {
+        if (Math.hypot(target.pos.x - m.pos.x, target.pos.z - m.pos.z) < 2.2) {
+          if (!target.isRemote) target.seducedTimer = Math.max(target.seducedTimer, 2.8);
+          this.applyTargetHit(target, 32, '🍯 Sticky Mine');
           this.spawnParticles(m.pos, 0xf59e0b, 14, 6.5, 0.13);
           this.spawnSplatterDecal(m.pos, 0xf59e0b, 1.25);
           sfx.hit();
@@ -2285,13 +2934,13 @@ export class FpsEngine {
         }
       }
 
-      if (!stop) {
-        for (const bot of this.bots) {
-          if (!bot.alive || b.hitIds.has(bot.id)) continue;
-          if (Math.hypot(bot.pos.x - b.pos.x, bot.pos.z - b.pos.z) < 1.35) {
-            b.hitIds.add(bot.id);
-            bot.pos.addScaledVector(b.dir, 3.2);
-            this.damageBot(bot, 60, '🪨 Seed Boulder');
+      if (!stop && b.fromPlayer) {
+        for (const target of this.getCombatTargets()) {
+          if (b.hitIds.has(target.id)) continue;
+          if (Math.hypot(target.pos.x - b.pos.x, target.pos.z - b.pos.z) < 1.35) {
+            b.hitIds.add(target.id);
+            if (!target.isRemote) target.pos.addScaledVector(b.dir, 3.2);
+            this.applyTargetHit(target, 60, '🪨 Seed Boulder');
             stop = true;
             break;
           }
@@ -2303,12 +2952,16 @@ export class FpsEngine {
         sfx.watermelonShatter();
         this.spawnRingWave(b.pos.x, Math.max(0.25, b.pos.y - 0.4), b.pos.z, 0x6ec72d, 3.6);
         this.spawnParticles(b.pos, 0x6b3e1d, 16, 7.5, 0.14);
-        for (const bot of this.bots) {
-          if (!bot.alive || b.hitIds.has(bot.id)) continue;
-          if (Math.hypot(bot.pos.x - b.pos.x, bot.pos.z - b.pos.z) < 3.4) {
-            const away = new THREE.Vector3(bot.pos.x - b.pos.x, 0, bot.pos.z - b.pos.z).normalize();
-            bot.pos.addScaledVector(away, 2.8);
-            this.damageBot(bot, 35, '🪨 Boulder Blast');
+        if (b.fromPlayer) {
+          for (const target of this.getCombatTargets()) {
+            if (b.hitIds.has(target.id)) continue;
+            if (Math.hypot(target.pos.x - b.pos.x, target.pos.z - b.pos.z) < 3.4) {
+              if (!target.isRemote) {
+                const away = new THREE.Vector3(target.pos.x - b.pos.x, 0, target.pos.z - b.pos.z).normalize();
+                target.pos.addScaledVector(away, 2.8);
+              }
+              this.applyTargetHit(target, 35, '🪨 Boulder Blast');
+            }
           }
         }
         this.scene.remove(b.mesh);
@@ -2597,6 +3250,9 @@ export class FpsEngine {
       smoothieScore: p.smoothieScore,
       carriedOrbs: p.carriedOrbs,
       gameMode: this.gameMode,
+      multiplayer: this.multiplayer,
+      pingMs: mpClient.pingMs,
+      rivalCount: this.bots.length + this.remotePlayers.size,
       juiceMeter: p.juiceMeter,
       grenadeCooldown: p.grenadeCooldown,
       mangoSyrup: p.mangoSyrupTimer > 0,
@@ -2620,7 +3276,7 @@ export class FpsEngine {
       horizSpeed
     });
 
-    this.hud.drawMinimap(p.pos, p.yaw, this.bots, this.map.bounds, this.juiceOrbs);
+    this.hud.drawMinimap(p.pos, p.yaw, this.bots, this.map.bounds, this.juiceOrbs, Array.from(this.remotePlayers.values()));
   }
 
   resize(width, height) {

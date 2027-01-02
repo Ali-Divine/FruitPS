@@ -15,6 +15,7 @@
     <div id="app">
       <!-- Shared 3D Canvas Container -->
       <div id="canvas-root"></div>
+      <div id="fps-counter" class="fps-counter">60 FPS</div>
 
       <!-- CS2 / Valorant-Style Lobby Overlay -->
       <section id="lobby-ui" class="lobby-ui">
@@ -82,10 +83,35 @@
           </div>
         </aside>
 
-        <!-- Right Side CS2/Valorant Roster & Loadout Grid -->
+        <!-- Right Side CS2/Valorant Roster & Multiplayer Squad Panel -->
         <aside class="lobby-right-roster">
           <div class="roster-header-title">SELECT AGENT</div>
           <div class="roster-grid" id="roster-grid"></div>
+
+          <div class="mp-panel" id="mp-panel">
+            <div class="mp-mode-tabs">
+              <button type="button" class="mp-tab-btn active" id="mp-tab-solo">🤖 SOLO VS BOTS</button>
+              <button type="button" class="mp-tab-btn" id="mp-tab-multi">🌐 MULTIPLAYER</button>
+            </div>
+
+            <div class="mp-room-box hidden" id="mp-room-box">
+              <div class="mp-input-row">
+                <input id="mp-name-input" class="mp-input" type="text" maxlength="16" placeholder="Player Name" />
+                <input id="mp-room-input" class="mp-input mp-code-input" type="text" maxlength="6" value="MART" placeholder="ROOM" />
+              </div>
+              <div class="mp-btn-row">
+                <button type="button" class="mp-action-btn primary" id="mp-host-btn">HOST NEW</button>
+                <button type="button" class="mp-action-btn" id="mp-join-btn">JOIN</button>
+                <button type="button" class="mp-action-btn danger hidden" id="mp-leave-btn">LEAVE</button>
+              </div>
+              <label class="mp-bots-toggle">
+                <input id="mp-bots-chk" type="checkbox" />
+                <span>Fill empty arena with AI Bots</span>
+              </label>
+              <div class="mp-status-text" id="mp-status-text">Create or join a room code to play together.</div>
+              <div class="mp-players-list" id="mp-players-list"></div>
+            </div>
+          </div>
         </aside>
 
         <!-- Center Stage Controls: Left/Right Arrows flanking the Character + Start Game Below -->
@@ -189,10 +215,11 @@
               <span class="match-streak" id="hud-streak">STREAK 0</span>
               <span class="match-hs" id="hud-hs">🎯 0 HS</span>
               <span class="match-orbs hidden" id="hud-orbs">🧃 0 ORBS</span>
+              <span class="match-ping hidden" id="hud-ping">🌐 0ms</span>
             </div>
             <div class="match-wing match-wing-right">
-              <span class="match-score">6</span>
-              <span class="match-portrait">🤖</span>
+              <span class="match-score" id="hud-rivals-count">6</span>
+              <span class="match-portrait" id="hud-rivals-icon">🤖</span>
             </div>
           </div>
 
@@ -296,6 +323,27 @@
           <div class="letterbox-bar bottom"></div>
         </div>
 
+        <!-- TAB Live Multiplayer Scoreboard -->
+        <div id="scoreboard-overlay" class="scoreboard-overlay hidden">
+          <div class="scoreboard-card">
+            <div class="scoreboard-head">
+              <div>
+                <span class="pause-badge" id="sb-mode-label">FREE-FOR-ALL</span>
+                <h3>SUPERMARKET ARENA SCOREBOARD</h3>
+              </div>
+              <span class="sb-room-badge" id="sb-room-code">SOLO</span>
+            </div>
+            <div class="sb-col-hdr">
+              <span>FRUIT AGENT</span>
+              <span>KILLS</span>
+              <span>DEATHS</span>
+              <span>SCORE</span>
+              <span>PING</span>
+            </div>
+            <div id="sb-rows" class="sb-rows"></div>
+          </div>
+        </div>
+
         <!-- CS2 / Valorant Escape Pause Menu (Left Hover-Zoom Options + Right Character Showcase + Blurred Game) -->
         <div id="pause-overlay" class="pause-overlay">
           <div class="pause-split-layout">
@@ -315,8 +363,8 @@
                   <span class="pause-nav-sub">Reset kills &amp; spawn in Produce Aisle</span>
                 </button>
                 <button id="open-settings-pause-btn" class="pause-nav-item" type="button">
-                  <span class="pause-nav-title">CUSTOMIZE CONTROLS</span>
-                  <span class="pause-nav-sub">Keybinds, sensitivity &amp; audio</span>
+                  <span class="pause-nav-title">SETTINGS</span>
+                  <span class="pause-nav-sub">Graphics, sound, gameplay &amp; controls</span>
                 </button>
                 <button id="pause-mute-btn" class="pause-nav-item" type="button">
                   <span class="pause-nav-title" id="pause-mute-title">SOUND: ON</span>
@@ -350,35 +398,154 @@
         </div>
       </section>
 
-      <!-- Customizable Keybinds & Audio Modal -->
+      <!-- Tabbed Settings Modal: Controls, Graphics, Sound & Gameplay -->
       <section id="settings-modal" class="settings-modal hidden" aria-modal="true" role="dialog">
         <div class="settings-card">
           <div class="settings-header">
             <div>
-              <span class="pause-badge">CONTROLS &amp; AUDIO</span>
-              <h2>CUSTOMIZE SETTINGS</h2>
+              <span class="pause-badge">CONTROLS • GRAPHICS • SOUND • GAMEPLAY</span>
+              <h2>GAME SETTINGS</h2>
             </div>
             <button id="settings-close-btn" class="icon-pill" type="button">✕ CLOSE</button>
           </div>
 
-          <div class="settings-sliders">
-            <label class="slider-row">
-              <span>Mouse Sensitivity</span>
-              <input id="sens-slider" type="range" min="0.4" max="2.5" step="0.1" value="1.0" />
-              <strong id="sens-val">1.0x</strong>
-            </label>
-            <label class="slider-row">
-              <span>Master Volume</span>
-              <input id="vol-slider" type="range" min="0" max="1" step="0.05" value="0.85" />
-              <strong id="vol-val">85%</strong>
-            </label>
+          <div class="settings-tabs" id="settings-tabs">
+            <button type="button" class="settings-tab-btn active" data-tab="graphics">🖥 GRAPHICS</button>
+            <button type="button" class="settings-tab-btn" data-tab="sound">🔊 SOUND</button>
+            <button type="button" class="settings-tab-btn" data-tab="gameplay">🎯 GAMEPLAY</button>
+            <button type="button" class="settings-tab-btn" data-tab="controls">⌨ CONTROLS</button>
           </div>
 
-          <div class="keybinds-grid" id="keybinds-grid"></div>
+          <!-- GRAPHICS PANEL -->
+          <div class="settings-panel" id="panel-graphics">
+            <div class="settings-group-label">QUALITY PRESET (BOOST FPS)</div>
+            <div class="preset-row">
+              <button type="button" class="preset-btn" id="gfx-preset-low" data-preset="low">LOW (MAX FPS)</button>
+              <button type="button" class="preset-btn" id="gfx-preset-medium" data-preset="medium">MEDIUM (BALANCED)</button>
+              <button type="button" class="preset-btn" id="gfx-preset-high" data-preset="high">HIGH (ULTRA)</button>
+            </div>
+            <div class="settings-sliders">
+              <label class="slider-row">
+                <span>Render Resolution</span>
+                <input id="gfx-scale-slider" type="range" min="0.65" max="1.5" step="0.05" value="1.0" />
+                <strong id="gfx-scale-val">1.00x</strong>
+              </label>
+              <label class="slider-row">
+                <span>Shadow Quality</span>
+                <select id="gfx-shadows-select" class="settings-select">
+                  <option value="off">OFF (Fastest)</option>
+                  <option value="medium">MEDIUM (1024)</option>
+                  <option value="high">HIGH (2048)</option>
+                </select>
+              </label>
+            </div>
+            <div class="settings-toggles">
+              <label class="toggle-row">
+                <span>Emissive Bloom</span>
+                <input id="gfx-bloom-chk" type="checkbox" checked />
+              </label>
+              <label class="toggle-row">
+                <span>Floor Reflections (Heavy)</span>
+                <input id="gfx-reflect-chk" type="checkbox" />
+              </label>
+              <label class="toggle-row">
+                <span>Water Caustics</span>
+                <input id="gfx-caustics-chk" type="checkbox" checked />
+              </label>
+              <label class="toggle-row">
+                <span>Show FPS Counter</span>
+                <input id="gfx-fps-chk" type="checkbox" checked />
+              </label>
+            </div>
+          </div>
+
+          <!-- SOUND PANEL -->
+          <div class="settings-panel hidden" id="panel-sound">
+            <div class="settings-sliders single-col">
+              <label class="slider-row">
+                <span>Master Volume</span>
+                <input id="vol-slider" type="range" min="0" max="1" step="0.05" value="0.85" />
+                <strong id="vol-val">85%</strong>
+              </label>
+              <label class="slider-row">
+                <span>Gunshots &amp; SFX Volume</span>
+                <input id="sfx-vol-slider" type="range" min="0" max="1.5" step="0.05" value="1.25" />
+                <strong id="sfx-vol-val">125%</strong>
+              </label>
+              <label class="slider-row">
+                <span>Combat Music Volume</span>
+                <input id="music-vol-slider" type="range" min="0" max="1" step="0.05" value="0.7" />
+                <strong id="music-vol-val">70%</strong>
+              </label>
+            </div>
+            <div class="settings-toggles">
+              <label class="toggle-row">
+                <span>Supermarket PA &amp; Ambience</span>
+                <input id="snd-ambience-chk" type="checkbox" checked />
+              </label>
+            </div>
+          </div>
+
+          <!-- GAMEPLAY PANEL -->
+          <div class="settings-panel hidden" id="panel-gameplay">
+            <div class="settings-sliders">
+              <label class="slider-row">
+                <span>Field of View (FOV)</span>
+                <input id="gp-fov-slider" type="range" min="65" max="105" step="1" value="75" />
+                <strong id="gp-fov-val">75°</strong>
+              </label>
+              <label class="slider-row">
+                <span>Scope Input Mode</span>
+                <select id="gp-scope-mode-select" class="settings-select">
+                  <option value="hold">Hold Right-Click</option>
+                  <option value="toggle">Toggle Click / Key</option>
+                </select>
+              </label>
+              <label class="slider-row">
+                <span>Bot Difficulty</span>
+                <select id="gp-bot-diff-select" class="settings-select">
+                  <option value="chill">Chill</option>
+                  <option value="normal">Normal</option>
+                  <option value="cracked">Cracked</option>
+                </select>
+              </label>
+              <div class="slider-row">
+                <span>Crosshair Color</span>
+                <div class="swatch-row" id="gp-crosshair-chips"></div>
+              </div>
+            </div>
+            <div class="settings-toggles">
+              <label class="toggle-row">
+                <span>Auto-Reload on Empty</span>
+                <input id="gp-autoreload-chk" type="checkbox" checked />
+              </label>
+              <label class="toggle-row">
+                <span>Headshot Slow-Mo Bullet-Cam</span>
+                <input id="gp-bulletcam-chk" type="checkbox" checked />
+              </label>
+            </div>
+          </div>
+
+          <!-- CONTROLS PANEL -->
+          <div class="settings-panel hidden" id="panel-controls">
+            <div class="settings-sliders">
+              <label class="slider-row">
+                <span>Mouse Sensitivity</span>
+                <input id="sens-slider" type="range" min="0.4" max="2.5" step="0.1" value="1.0" />
+                <strong id="sens-val">1.0x</strong>
+              </label>
+              <label class="slider-row">
+                <span>Scoped ADS Sensitivity</span>
+                <input id="ads-sens-slider" type="range" min="0.25" max="1.0" step="0.05" value="0.55" />
+                <strong id="ads-sens-val">0.55x</strong>
+              </label>
+            </div>
+            <div class="keybinds-grid" id="keybinds-grid"></div>
+          </div>
 
           <div class="settings-footer">
-            <button id="settings-reset-btn" class="secondary-btn" type="button">RESET DEFAULTS</button>
-            <span class="settings-note">Click any key button, then press a new key to bind.</span>
+            <button id="settings-reset-btn" class="secondary-btn" type="button">RESET ALL DEFAULTS</button>
+            <span class="settings-note">Settings save automatically. Click any key button to rebind.</span>
           </div>
         </div>
       </section>
