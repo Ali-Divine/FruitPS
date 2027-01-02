@@ -59,7 +59,8 @@ export const DEFAULT_CONTROLS = {
   autoReload: true,
   crosshairColor: '#38e8ff',
   botDifficulty: 'normal',
-  bulletCamEnabled: true
+  bulletCamEnabled: true,
+  autoFullscreen: false
 };
 
 export const CONTROL_LABELS = [

@@ -56,6 +56,7 @@ export class SettingsModal {
     this.elCrosshairChips = document.getElementById('gp-crosshair-chips');
     this.elAutoReload = document.getElementById('gp-autoreload-chk');
     this.elBulletCam = document.getElementById('gp-bulletcam-chk');
+    this.elAutoFullscreen = document.getElementById('gp-autofullscreen-chk');
 
     // Controls tab
     this.elGrid = document.getElementById('keybinds-grid');
@@ -194,6 +195,10 @@ export class SettingsModal {
       this.controls.bulletCamEnabled = this.elBulletCam.checked;
       this.commit();
     });
+    this.elAutoFullscreen?.addEventListener('change', () => {
+      this.controls.autoFullscreen = this.elAutoFullscreen.checked;
+      this.commit();
+    });
 
     // Controls events
     this.elSensSlider.addEventListener('input', () => {
@@ -275,6 +280,7 @@ export class SettingsModal {
     if (this.elBotDiff) this.elBotDiff.value = this.controls.botDifficulty || 'normal';
     if (this.elAutoReload) this.elAutoReload.checked = this.controls.autoReload !== false;
     if (this.elBulletCam) this.elBulletCam.checked = this.controls.bulletCamEnabled !== false;
+    if (this.elAutoFullscreen) this.elAutoFullscreen.checked = Boolean(this.controls.autoFullscreen);
 
     if (this.elCrosshairChips) {
       this.elCrosshairChips.innerHTML = '';

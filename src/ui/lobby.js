@@ -236,6 +236,7 @@ export class LobbyView {
     this.elMpRoomInput = document.getElementById('mp-room-input');
     this.elMpHostBtn = document.getElementById('mp-host-btn');
     this.elMpJoinBtn = document.getElementById('mp-join-btn');
+    this.elMpCopyBtn = document.getElementById('mp-copy-btn');
     this.elMpLeaveBtn = document.getElementById('mp-leave-btn');
     this.elMpBotsChk = document.getElementById('mp-bots-chk');
     this.elMpStatus = document.getElementById('mp-status-text');
@@ -321,6 +322,20 @@ export class LobbyView {
       this.elMpRoomBox?.classList.toggle('hidden', !isMulti);
       this.syncStartButtonLabel();
     };
+    try {
+      const urlRoom = new URLSearchParams(window.location.search)
+        .get('room')
+        ?.toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 6);
+      if (urlRoom && this.elMpRoomInput) {
+        this.elMpRoomInput.value = urlRoom;
+        setMpTab(true);
+        if (this.elMpStatus) {
+          this.elMpStatus.textContent = `Invite link detected for room ${urlRoom} — click JOIN or DROP IN!`;
+        }
+      }
+    } catch {}
     this.elMpTabSolo?.addEventListener('click', () => {
       setMpTab(false);
       this.onSelectIndex(this.selectedIndex);
@@ -338,7 +353,7 @@ export class LobbyView {
       this.pushLobbyNetUpdate();
     });
 
-    const joinWithCode = async (codeOverride = null) => {
+    const joinWithCode = async (codeOverride = null, preferHost = false) => {
       const fruit = this.fruits[this.selectedIndex];
       const code = (codeOverride || this.elMpRoomInput?.value || 'MART').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'MART';
       if (this.elMpRoomInput) this.elMpRoomInput.value = code;
@@ -346,7 +361,7 @@ export class LobbyView {
       try { localStorage.setItem('fruitps_player_name', name); } catch {}
       if (this.elMpStatus) this.elMpStatus.textContent = `Connecting to room ${code}...`;
       try {
-        await mpClient.connectAndJoin({
+        const joined = await mpClient.connectAndJoin({
           name,
           fruitId: fruit.id,
           arsenalId: this.selectedArsenalId,
@@ -354,10 +369,16 @@ export class LobbyView {
           roomCode: code,
           gameMode: this.selectedGameMode,
           botsFill: Boolean(this.elMpBotsChk?.checked),
+          preferHost,
           inMatch: false
         });
+        if (this.elMpRoomInput && joined?.roomCode) {
+          this.elMpRoomInput.value = joined.roomCode;
+        }
       } catch (err) {
-        if (this.elMpStatus) this.elMpStatus.textContent = `⚠️ ${err.message} (Run npm run dev or server)`;
+        if (this.elMpStatus) {
+          this.elMpStatus.textContent = `⚠️ ${err.message} — verify room code or network`;
+        }
       }
     };
 
@@ -365,9 +386,39 @@ export class LobbyView {
       const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
       let code = '';
       for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
-      joinWithCode(code);
+      joinWithCode(code, true);
     });
-    this.elMpJoinBtn?.addEventListener('click', () => joinWithCode(null));
+    this.elMpJoinBtn?.addEventListener('click', () => joinWithCode(null, false));
+    this.elMpCopyBtn?.addEventListener('click', async () => {
+      const code = (mpClient.roomCode || this.elMpRoomInput?.value || 'MART')
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, '')
+        .slice(0, 6);
+      if (!code) return;
+      const url = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(code)}`;
+      let copied = false;
+      try {
+        await navigator.clipboard?.writeText?.(url);
+        copied = true;
+      } catch {}
+      if (!copied) {
+        try {
+          const tmp = document.createElement('input');
+          tmp.value = url;
+          document.body.appendChild(tmp);
+          tmp.select();
+          document.execCommand('copy');
+          document.body.removeChild(tmp);
+          copied = true;
+        } catch {}
+      }
+      if (this.elMpCopyBtn) {
+        this.elMpCopyBtn.textContent = copied ? 'COPIED!' : code;
+        setTimeout(() => {
+          if (this.elMpCopyBtn) this.elMpCopyBtn.textContent = 'INVITE';
+        }, 1800);
+      }
+    });
     this.elMpLeaveBtn?.addEventListener('click', () => {
       mpClient.leaveRoom();
       this.renderMpRoster({ players: [], roomCode: '', hostId: null });
@@ -507,11 +558,16 @@ export class LobbyView {
   renderMpRoster({ roomCode, hostId, gameMode, botsFill, players = [] } = {}) {
     this.syncStartButtonLabel();
     const inRoom = Boolean(roomCode);
+    if (inRoom && this.elMpRoomInput) {
+      this.elMpRoomInput.value = roomCode;
+    }
     this.elMpLeaveBtn?.classList.toggle('hidden', !inRoom);
+    this.elMpCopyBtn?.classList.toggle('hidden', !inRoom);
 
     if (this.elMpStatus) {
+      const modeTag = mpClient.getTransportLabel();
       this.elMpStatus.textContent = inRoom
-        ? `🟢 ROOM ${roomCode} (${players.length} in squad) • Share code with friends!`
+        ? `🟢 ROOM ${roomCode} • ${modeTag} (${players.length} in squad)`
         : 'Create or join a room code to play together.';
     }
     if (inRoom && gameMode && !mpClient.isHost()) {

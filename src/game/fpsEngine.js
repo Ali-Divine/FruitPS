@@ -210,10 +210,33 @@ export class FpsEngine {
   }
 
   bindInputs() {
+    const shouldSuppressBrowserShortcut = (e) => {
+      if (!this.active || e.code === 'Escape') return false;
+      const tag = e.target?.tagName;
+      if (!this.isLocked && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable)) {
+        return false;
+      }
+      if (this.isLocked) {
+        if (e.ctrlKey || e.metaKey || e.altKey) return true;
+        if (/^(Tab|Space|Backspace|ContextMenu|AltLeft|AltRight|Slash|Quote|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|PageUp|PageDown|Home|End|F([1-9]|10))$/.test(e.code)) {
+          return true;
+        }
+        const c = this.controls;
+        if (c && [c.forward, c.backward, c.left, c.right, c.jump, c.crouch, c.sprint, c.reload, c.power, c.grenade, c.scope, c.inspect, c.slotPrimary, c.slotMelee, c.quickSwitch].includes(e.code)) {
+          return true;
+        }
+      } else if (e.code === 'Tab' || e.code === 'Space' || /^F([1-9]|10)$/.test(e.code)) {
+        return true;
+      }
+      return false;
+    };
+
     this._onKeyDown = (e) => {
       if (!this.active) return;
-      if (e.code === 'Tab') {
+      if (shouldSuppressBrowserShortcut(e)) {
         e.preventDefault();
+      }
+      if (e.code === 'Tab') {
         if (this.isLocked) {
           this.refreshScoreboard();
           this.hud.setScoreboardVisible(true);
@@ -272,9 +295,11 @@ export class FpsEngine {
       }
     };
     this._onKeyUp = (e) => {
-      if (e.code === 'Tab') {
+      if (shouldSuppressBrowserShortcut(e)) {
         e.preventDefault();
-        this.hud.setScoreboardVisible(false);
+      }
+      if (e.code === 'Tab') {
+        if (this.active) this.hud.setScoreboardVisible(false);
         return;
       }
       this.keys.delete(e.code);
@@ -292,7 +317,16 @@ export class FpsEngine {
       );
     };
     this._onMouseDown = (e) => {
-      if (!this.active || !this.isLocked || this.bulletCam) return;
+      if (!this.active) return;
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (!this.isLocked || this.bulletCam) return;
+      if (e.button === 1) {
+        e.preventDefault();
+      }
       if (e.button === 0) {
         this.mouseDown = true;
         if (this.player.weaponSlot === 'melee') {
@@ -312,6 +346,10 @@ export class FpsEngine {
       }
     };
     this._onMouseUp = (e) => {
+      if (this.active && (e.button === 3 || e.button === 4)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
       if (e.button === 0) this.mouseDown = false;
       if (e.button === 2 && this.scopeHeld) {
         this.scopeHeld = false;
@@ -320,15 +358,45 @@ export class FpsEngine {
         }
       }
     };
-    this._onWheel = () => {
-      if (!this.active || !this.isLocked || !this.player) return;
+    this._onAuxClick = (e) => {
+      if (!this.active) return;
+      if (e.button === 3 || e.button === 4 || (this.isLocked && e.button === 1)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    this._onWheel = (e) => {
+      if (!this.active) return;
+      if (e.ctrlKey || e.metaKey || this.isLocked) {
+        e.preventDefault();
+      }
+      if (!this.isLocked || !this.player || this.bulletCam) return;
       this.switchWeapon(this.player.weaponSlot === 'primary' ? 'melee' : 'primary');
     };
     this._onContextMenu = (e) => {
+      if (this.active && (this.isLocked || e.target === this.renderer.domElement)) e.preventDefault();
+    };
+    this._onDragSelectBlock = (e) => {
       if (this.active && this.isLocked) e.preventDefault();
+    };
+    this._onWindowBlur = () => {
+      this.mouseDown = false;
+      this.scopeHeld = false;
+      this.keys.clear();
+      if (this.active) this.hud.setScoreboardVisible(false);
+    };
+    this._onFullscreenChange = () => {
+      if (document.fullscreenElement && this.active) {
+        this.lockKeyboardShortcuts();
+      } else {
+        this.unlockKeyboardShortcuts();
+      }
     };
     this._onPointerLockChange = () => {
       this.isLocked = document.pointerLockElement === this.renderer.domElement;
+      if (this.isLocked && this.active && document.fullscreenElement) {
+        this.lockKeyboardShortcuts();
+      }
       if (!this.isLocked && this.bulletCam) {
         this.endBulletCam();
       }
@@ -343,17 +411,58 @@ export class FpsEngine {
       }
     };
 
-    window.addEventListener('keydown', this._onKeyDown);
-    window.addEventListener('keyup', this._onKeyUp);
+    window.addEventListener('keydown', this._onKeyDown, { capture: true });
+    window.addEventListener('keyup', this._onKeyUp, { capture: true });
     window.addEventListener('mousemove', this._onMouseMove);
-    window.addEventListener('mousedown', this._onMouseDown);
-    window.addEventListener('mouseup', this._onMouseUp);
-    window.addEventListener('wheel', this._onWheel, { passive: true });
-    window.addEventListener('contextmenu', this._onContextMenu);
+    window.addEventListener('mousedown', this._onMouseDown, { capture: true });
+    window.addEventListener('mouseup', this._onMouseUp, { capture: true });
+    window.addEventListener('auxclick', this._onAuxClick, { capture: true });
+    window.addEventListener('wheel', this._onWheel, { passive: false, capture: true });
+    window.addEventListener('contextmenu', this._onContextMenu, { capture: true });
+    window.addEventListener('dragstart', this._onDragSelectBlock, { capture: true });
+    window.addEventListener('selectstart', this._onDragSelectBlock, { capture: true });
+    window.addEventListener('blur', this._onWindowBlur);
+    document.addEventListener('fullscreenchange', this._onFullscreenChange);
     document.addEventListener('pointerlockchange', this._onPointerLockChange);
   }
 
+  async lockKeyboardShortcuts() {
+    if (!this.active || !document.fullscreenElement) return false;
+    try {
+      await navigator.keyboard?.lock?.([
+        'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyT', 'KeyY', 'KeyU',
+        'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'KeyZ', 'KeyX', 'KeyC', 'KeyV',
+        'KeyB', 'KeyN', 'KeyM', 'KeyP', 'Tab', 'Space', 'AltLeft', 'AltRight',
+        'ControlLeft', 'ControlRight', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5',
+        'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10'
+      ]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  unlockKeyboardShortcuts() {
+    try {
+      navigator.keyboard?.unlock?.();
+    } catch {}
+  }
+
+  async enterFullscreenAndLock() {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
+      }
+      await this.lockKeyboardShortcuts();
+    } catch {}
+  }
+
   requestLock() {
+    if (this.controls?.autoFullscreen && !document.fullscreenElement) {
+      this.enterFullscreenAndLock();
+    } else if (document.fullscreenElement) {
+      this.lockKeyboardShortcuts();
+    }
     this.renderer.domElement.requestPointerLock?.();
   }
 
@@ -508,6 +617,7 @@ export class FpsEngine {
     this.active = false;
     this.mouseDown = false;
     this.keys.clear();
+    this.unlockKeyboardShortcuts();
     this.hud.setScoreboardVisible(false);
     if (this.multiplayer && mpClient.inRoom()) {
       mpClient.sendLobbyUpdate({ inMatch: false });

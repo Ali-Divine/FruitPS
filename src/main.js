@@ -186,9 +186,43 @@ document.getElementById('open-settings-pause-btn').addEventListener('click', () 
   settingsModal.open();
 });
 
+const pauseFullscreenBtn = document.getElementById('pause-fullscreen-btn');
+const syncFullscreenBtnState = () => {
+  const titleEl = pauseFullscreenBtn?.querySelector('.pause-nav-title');
+  const subEl = pauseFullscreenBtn?.querySelector('.pause-nav-sub');
+  const inFs = Boolean(document.fullscreenElement);
+  if (titleEl) titleEl.textContent = inFs ? 'EXIT FULLSCREEN' : 'FULLSCREEN LOCK';
+  if (subEl) {
+    subEl.textContent = inFs
+      ? 'Locked: Ctrl+W / Ctrl+R / Tab captured in-game'
+      : 'Capture Ctrl+W / Tab / browser keys';
+  }
+};
+pauseFullscreenBtn?.addEventListener('click', async () => {
+  if (document.fullscreenElement) {
+    fpsEngine.unlockKeyboardShortcuts();
+    try { await document.exitFullscreen?.(); } catch {}
+  } else {
+    await fpsEngine.enterFullscreenAndLock();
+    fpsEngine.requestLock();
+  }
+  syncFullscreenBtnState();
+});
+document.addEventListener('fullscreenchange', syncFullscreenBtnState);
+syncFullscreenBtnState();
+
+window.addEventListener('beforeunload', (e) => {
+  if (appState === 'PLAYING' && fpsEngine.active) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
+
 window.addEventListener('keydown', (e) => {
   if (settingsModal.isOpen()) return;
   if (appState !== 'LOBBY') return;
+  const tag = e.target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   if (e.code === 'ArrowLeft') {
     lobby.selectFruit((lobby.selectedIndex - 1 + FRUITS.length) % FRUITS.length);
   } else if (e.code === 'ArrowRight') {

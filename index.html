@@ -102,6 +102,7 @@
               <div class="mp-btn-row">
                 <button type="button" class="mp-action-btn primary" id="mp-host-btn">HOST NEW</button>
                 <button type="button" class="mp-action-btn" id="mp-join-btn">JOIN</button>
+                <button type="button" class="mp-action-btn hidden" id="mp-copy-btn" title="Copy room invite link">INVITE</button>
                 <button type="button" class="mp-action-btn danger hidden" id="mp-leave-btn">LEAVE</button>
               </div>
               <label class="mp-bots-toggle">
@@ -362,6 +363,10 @@
                   <span class="pause-nav-title">RESTART ARENA</span>
                   <span class="pause-nav-sub">Reset kills &amp; spawn in Produce Aisle</span>
                 </button>
+                <button id="pause-fullscreen-btn" class="pause-nav-item" type="button">
+                  <span class="pause-nav-title">FULLSCREEN LOCK</span>
+                  <span class="pause-nav-sub">Capture Ctrl+W / Tab / browser keys</span>
+                </button>
                 <button id="open-settings-pause-btn" class="pause-nav-item" type="button">
                   <span class="pause-nav-title">SETTINGS</span>
                   <span class="pause-nav-sub">Graphics, sound, gameplay &amp; controls</span>
@@ -522,6 +527,10 @@
               <label class="toggle-row">
                 <span>Headshot Slow-Mo Bullet-Cam</span>
                 <input id="gp-bulletcam-chk" type="checkbox" checked />
+              </label>
+              <label class="toggle-row">
+                <span>Fullscreen Shortcut Lock on Drop-In</span>
+                <input id="gp-autofullscreen-chk" type="checkbox" />
               </label>
             </div>
           </div>
