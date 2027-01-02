@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FruitPS — Supermarket Fruit FPS</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Shared 3D Canvas Container -->
+      <div id="canvas-root"></div>
+
+      <!-- CS2 / Valorant-Style Lobby Overlay -->
+      <section id="lobby-ui" class="lobby-ui">
+        <header class="lobby-header">
+          <div class="brand-lockup">
+            <span class="brand-badge">PRODUCE PROTOCOL // v1.0</span>
+            <h1 class="brand-title">FRUIT<span>PS</span></h1>
+          </div>
+
+          <nav class="lobby-nav-tabs" aria-label="Lobby navigation">
+            <span class="lobby-tab active">PLAY ARENA</span>
+            <span class="lobby-tab">AGENTS (8)</span>
+            <button id="open-settings-lobby-btn" class="lobby-tab lobby-tab-btn" type="button">⚙ SETTINGS</button>
+          </nav>
+
+          <div class="lobby-top-actions">
+            <div class="lobby-rank-badge">FRESH MART • READY</div>
+            <button id="mute-btn" class="icon-pill" type="button" title="Toggle Sound">
+              <span id="mute-icon">🔊</span>
+              <span id="mute-label">SFX ON</span>
+            </button>
+            <div class="controls-mini">
+              <span><kbd data-bind="moveForward">W</kbd><kbd data-bind="moveLeft">A</kbd><kbd data-bind="moveBackward">S</kbd><kbd data-bind="moveRight">D</kbd></span>
+              <span><kbd data-bind="sprint">SHIFT</kbd> Sprint</span>
+              <span><kbd data-bind="crouch">C</kbd> Slide</span>
+              <span><kbd data-bind="jump">SPACE</kbd> B-Hop</span>
+              <span><kbd data-bind="power">E</kbd> Power</span>
+            </div>
+          </div>
+        </header>
+
+        <!-- Left Side Agent Dossier Card -->
+        <aside class="fruit-card" id="fruit-card">
+          <div class="fruit-card-tag" id="fruit-tag">MOBILITY / TRAPPER</div>
+          <h2 class="fruit-name" id="fruit-name">BANANA</h2>
+          <p class="fruit-weapon" id="fruit-weapon">Peel-USP Tactical • 12 Mag</p>
+          <p class="fruit-melee" id="fruit-melee">Melee: Yellow Karambit</p>
+          <button id="toggle-loadout-btn" class="loadout-toggle-btn" type="button">🔫 SHOW MELEE</button>
+          <div id="arsenal-select-row" class="arsenal-select-row">
+            <div class="arsenal-select-label">FRUIT ARSENAL WEAPON</div>
+            <div id="arsenal-chips" class="arsenal-chips"></div>
+          </div>
+          <div class="power-box">
+            <div class="power-header">
+              <span class="power-key" data-bind="power">E</span>
+              <span class="power-title" id="power-title">Slip Trap + Self-Boost</span>
+            </div>
+            <p class="power-desc" id="power-desc">
+              Drops a slippery banana peel trap. Enemies slip and spin out; slip on your own peel for a burst of speed.
+            </p>
+          </div>
+          <div class="stat-bars">
+            <div class="stat-row">
+              <span>HP</span>
+              <div class="stat-track"><div class="stat-fill" id="stat-hp"></div></div>
+            </div>
+            <div class="stat-row">
+              <span>SPEED</span>
+              <div class="stat-track"><div class="stat-fill" id="stat-speed"></div></div>
+            </div>
+            <div class="stat-row">
+              <span>FIREPOWER</span>
+              <div class="stat-track"><div class="stat-fill" id="stat-fire"></div></div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Right Side CS2/Valorant Roster & Loadout Grid -->
+        <aside class="lobby-right-roster">
+          <div class="roster-header-title">SELECT AGENT</div>
+          <div class="roster-grid" id="roster-grid"></div>
+        </aside>
+
+        <!-- Center Stage Controls: Left/Right Arrows flanking the Character + Start Game Below -->
+        <div class="lobby-stage-controls">
+          <button
+            id="prev-fruit-btn"
+            class="cycle-arrow cycle-arrow-left"
+            type="button"
+            aria-label="Previous Fruit"
+          >
+            <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+          </button>
+
+          <button
+            id="next-fruit-btn"
+            class="cycle-arrow cycle-arrow-right"
+            type="button"
+            aria-label="Next Fruit"
+          >
+            <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 18 15 12 9 6"></polyline>
+            </svg>
+          </button>
+
+          <div class="lobby-bottom-cta">
+            <div class="roster-pips" id="roster-pips"></div>
+            <div id="mode-toggle-row" class="mode-toggle-row">
+              <button type="button" class="mode-btn active" data-mode="ffa" id="mode-ffa-btn">FREE-FOR-ALL</button>
+              <button type="button" class="mode-btn" data-mode="smoothie" id="mode-smoothie-btn">SMOOTHIE KING</button>
+            </div>
+            <button id="start-game-btn" class="start-btn" type="button">
+              <span class="start-btn-text">START GAME</span>
+            </button>
+            <p class="lobby-hint">Drag character to rotate • Arrows or ← → to swap fruit • Click roster to pick</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Grocery Store Fruit Aisle Loading / Drop-In Screen -->
+      <section id="loading-screen" class="loading-screen hidden" aria-live="polite">
+        <div class="loading-backdrop">
+          <img id="loading-photo-a" class="loading-photo active" alt="Grocery store fruit aisle" />
+          <img id="loading-photo-b" class="loading-photo" alt="Supermarket produce section" />
+          <div class="loading-vignette"></div>
+        </div>
+
+        <div class="loading-hud">
+          <div class="aisle-ticket">
+            <span class="ticket-badge">NOW ENTERING</span>
+            <h2 id="loading-aisle-title">AISLE 1 • FRESH PRODUCE</h2>
+            <p id="loading-tip">Stocking shelves &amp; arming fruit powers...</p>
+          </div>
+          <div class="loading-bar-wrap">
+            <div class="loading-bar-track">
+              <div id="loading-bar-fill" class="loading-bar-fill"></div>
+            </div>
+            <div class="loading-meta">
+              <span id="loading-fruit-label">Dropping as Banana</span>
+              <span id="loading-pct">0%</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- In-Game Valorant-Style FPS HUD -->
+      <section id="game-hud" class="game-hud hidden">
+        <!-- Blind / Buff / Citrus Droplets / Mango Syrup Overlays -->
+        <div id="blind-overlay" class="blind-overlay hidden"></div>
+        <div id="orange-droplets" class="orange-droplets hidden"></div>
+        <div id="syrup-overlay" class="syrup-overlay hidden"></div>
+        <div id="power-tint-overlay" class="power-tint-overlay hidden"></div>
+
+        <!-- Tactical Scope / ADS Reticle Overlay -->
+        <div id="scope-overlay" class="scope-overlay hidden">
+          <div class="scope-lens">
+            <div class="scope-hair-v"></div>
+            <div class="scope-hair-h"></div>
+            <div class="scope-mil-dots"></div>
+            <div class="scope-center-dot"></div>
+            <div class="scope-glint"></div>
+          </div>
+          <div class="scope-meta" id="scope-meta-label">OPTIC 2.4x • PINPOINT</div>
+        </div>
+
+        <!-- Top Bar: Top-Left Minimap + Zone, Top-Center Match Header, Top-Right Kill Feed -->
+        <div class="hud-top">
+          <div class="hud-top-left">
+            <canvas id="minimap-canvas" width="156" height="156" class="minimap-canvas"></canvas>
+            <div class="hud-aisle-label" id="hud-aisle">PRODUCE &amp; FRUIT AISLE</div>
+          </div>
+
+          <div class="hud-top-center">
+            <div class="match-wing match-wing-left">
+              <span class="match-portrait" id="hud-portrait">🍌</span>
+              <span class="match-score" id="hud-kills">0</span>
+            </div>
+            <div class="match-center-pill">
+              <span class="match-mode" id="hud-mode-badge">FFA</span>
+              <span class="match-streak" id="hud-streak">STREAK 0</span>
+              <span class="match-hs" id="hud-hs">🎯 0 HS</span>
+              <span class="match-orbs hidden" id="hud-orbs">🧃 0 ORBS</span>
+            </div>
+            <div class="match-wing match-wing-right">
+              <span class="match-score">6</span>
+              <span class="match-portrait">🤖</span>
+            </div>
+          </div>
+
+          <div id="kill-feed" class="kill-feed"></div>
+        </div>
+
+        <!-- Center Crosshair, Hitmarker & Directional Damage Arc -->
+        <div class="crosshair-wrap" id="crosshair-wrap">
+          <div class="damage-arc" id="damage-arc"></div>
+          <div class="beat-ring" id="beat-ring"></div>
+          <div class="crosshair-dot"></div>
+          <div class="crosshair-line top"></div>
+          <div class="crosshair-line bottom"></div>
+          <div class="crosshair-line left"></div>
+          <div class="crosshair-line right"></div>
+          <div class="hitmarker" id="hitmarker">
+            <span></span><span></span><span></span><span></span>
+          </div>
+          <div class="crit-squeeze-badge hidden" id="crit-squeeze-badge">⚡ CRITICAL SQUEEZE!</div>
+        </div>
+
+        <!-- Center Status / Ability Toast -->
+        <div id="status-banner" class="status-banner hidden"></div>
+
+        <!-- Bottom-Center Unified Valorant Tactical Dock -->
+        <div class="hud-bottom-dock">
+          <div class="dock-vitals">
+            <div class="dock-hp-row">
+              <span class="dock-shield-icon">🛡️</span>
+              <span class="dock-hp-num" id="hp-text">100</span>
+              <span id="hud-mode-pill" class="hud-mode-pill hidden">POWER</span>
+            </div>
+            <div class="hp-bar-outer">
+              <div id="hp-bar-fill" class="hp-bar-fill"></div>
+            </div>
+            <div class="juice-bar-row">
+              <span class="juice-bar-label">JUICE TEMPO</span>
+              <div class="juice-bar-track">
+                <div id="hud-juice-fill" class="juice-bar-fill"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="dock-divider"></div>
+
+          <div class="dock-abilities">
+            <div class="mini-tech-chip" id="chip-sprint">
+              <kbd data-bind="sprint">SHIFT</kbd>
+              <span>SPRINT</span>
+            </div>
+            <div class="mini-tech-chip" id="chip-crouch">
+              <kbd data-bind="crouch">C</kbd>
+              <span id="hud-stance-label">CROUCH</span>
+            </div>
+            <div class="hud-ability-box">
+              <div class="ability-key-badge" data-bind="power">E</div>
+              <div class="ability-details">
+                <div class="ability-header">
+                  <span id="hud-power-name">Slip Trap</span>
+                  <span id="hud-power-state">READY</span>
+                </div>
+                <div class="ability-bar-track">
+                  <div id="hud-power-fill" class="ability-bar-fill"></div>
+                </div>
+              </div>
+            </div>
+            <div class="mini-tech-chip" id="chip-grenade">
+              <kbd data-bind="grenade">G</kbd>
+              <span id="hud-grenade-state">ARILS</span>
+            </div>
+            <div class="mini-tech-chip" id="chip-scope">
+              <kbd data-bind="scope">V</kbd>
+              <span>RMB / SCOPE</span>
+            </div>
+            <div class="mini-tech-chip" id="chip-bhop">
+              <kbd data-bind="jump">SPACE</kbd>
+              <span id="hud-speed-val">9.0 m/s</span>
+            </div>
+          </div>
+
+          <div class="dock-divider"></div>
+
+          <div class="dock-ammo">
+            <div class="weapon-slots-row">
+              <span class="weapon-slot-pill active" id="slot-pill-1"><kbd data-bind="slotPrimary">1</kbd> GUN</span>
+              <span class="weapon-slot-pill" id="slot-pill-2"><kbd data-bind="slotMelee">2</kbd> MELEE</span>
+            </div>
+            <div class="ammo-count">
+              <span id="hud-ammo">14</span>
+              <span class="ammo-sep">/</span>
+              <span id="hud-mag">14</span>
+            </div>
+            <div class="ammo-sub" id="hud-reload-hint">PEEL-USP • R RELOAD</div>
+          </div>
+        </div>
+
+        <!-- Slow-Mo Headshot Bullet-Cam Letterbox Overlay -->
+        <div id="bulletcam-overlay" class="bulletcam-overlay hidden">
+          <div class="letterbox-bar top"></div>
+          <div class="bulletcam-callout">🎯 HEADSHOT • SLOW-MO CRIT</div>
+          <div class="letterbox-bar bottom"></div>
+        </div>
+
+        <!-- CS2 / Valorant Escape Pause Menu (Left Hover-Zoom Options + Right Character Showcase + Blurred Game) -->
+        <div id="pause-overlay" class="pause-overlay">
+          <div class="pause-split-layout">
+            <div class="pause-left-menu">
+              <div class="pause-menu-header">
+                <span class="pause-badge">SUPERMARKET ARENA • PAUSED</span>
+                <h2 id="pause-title">GAME MENU</h2>
+              </div>
+
+              <div class="pause-nav-list">
+                <button id="resume-btn" class="pause-nav-item primary" type="button">
+                  <span class="pause-nav-title">RESUME MATCH</span>
+                  <span class="pause-nav-sub">Drop back into action</span>
+                </button>
+                <button id="restart-match-btn" class="pause-nav-item" type="button">
+                  <span class="pause-nav-title">RESTART ARENA</span>
+                  <span class="pause-nav-sub">Reset kills &amp; spawn in Produce Aisle</span>
+                </button>
+                <button id="open-settings-pause-btn" class="pause-nav-item" type="button">
+                  <span class="pause-nav-title">CUSTOMIZE CONTROLS</span>
+                  <span class="pause-nav-sub">Keybinds, sensitivity &amp; audio</span>
+                </button>
+                <button id="pause-mute-btn" class="pause-nav-item" type="button">
+                  <span class="pause-nav-title" id="pause-mute-title">SOUND: ON</span>
+                  <span class="pause-nav-sub">Toggle supermarket ambience &amp; SFX</span>
+                </button>
+                <button id="back-lobby-btn" class="pause-nav-item danger" type="button">
+                  <span class="pause-nav-title">CHANGE FRUIT (LOBBY)</span>
+                  <span class="pause-nav-sub">Return to agent selection</span>
+                </button>
+              </div>
+
+              <div class="pause-controls-mini">
+                <span><kbd data-bind="moveForward">W</kbd><kbd data-bind="moveLeft">A</kbd><kbd data-bind="moveBackward">S</kbd><kbd data-bind="moveRight">D</kbd> Move</span>
+                <span><kbd data-bind="sprint">SHIFT</kbd> Sprint</span>
+                <span><kbd data-bind="crouch">C</kbd> Slide</span>
+                <span><kbd data-bind="jump">SPACE</kbd> B-Hop</span>
+                <span><kbd data-bind="power">E</kbd> Power</span>
+                <span><kbd data-bind="slotPrimary">1</kbd>/<kbd data-bind="slotMelee">2</kbd> Gun/Melee</span>
+              </div>
+            </div>
+
+            <div class="pause-right-showcase">
+              <div class="showcase-agent-tag" id="pause-agent-role">MOBILITY / TRAPPER</div>
+              <h3 class="showcase-agent-name" id="pause-agent-name">BANANA</h3>
+              <div class="showcase-img-wrap">
+                <img id="pause-char-img" class="pause-char-img" alt="Selected Fruit Character" />
+              </div>
+              <p class="showcase-loadout" id="pause-agent-loadout">Peel-USP Tactical • Yellow Karambit</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Customizable Keybinds & Audio Modal -->
+      <section id="settings-modal" class="settings-modal hidden" aria-modal="true" role="dialog">
+        <div class="settings-card">
+          <div class="settings-header">
+            <div>
+              <span class="pause-badge">CONTROLS &amp; AUDIO</span>
+              <h2>CUSTOMIZE SETTINGS</h2>
+            </div>
+            <button id="settings-close-btn" class="icon-pill" type="button">✕ CLOSE</button>
+          </div>
+
+          <div class="settings-sliders">
+            <label class="slider-row">
+              <span>Mouse Sensitivity</span>
+              <input id="sens-slider" type="range" min="0.4" max="2.5" step="0.1" value="1.0" />
+              <strong id="sens-val">1.0x</strong>
+            </label>
+            <label class="slider-row">
+              <span>Master Volume</span>
+              <input id="vol-slider" type="range" min="0" max="1" step="0.05" value="0.85" />
+              <strong id="vol-val">85%</strong>
+            </label>
+          </div>
+
+          <div class="keybinds-grid" id="keybinds-grid"></div>
+
+          <div class="settings-footer">
+            <button id="settings-reset-btn" class="secondary-btn" type="button">RESET DEFAULTS</button>
+            <span class="settings-note">Click any key button, then press a new key to bind.</span>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

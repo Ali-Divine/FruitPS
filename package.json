@@ -1,0 +1,15 @@
+{
+  "name": "fruitps",
+  "version": "1.0.0",
+  "description": "FruitPS - Low-poly fruit first-person shooter in a supermarket arena",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.188.0",
+    "vite": "^8.4.6"
+  }
+}
